@@ -63,7 +63,7 @@ $Comparisons = @(
 )
 $DuplicateProfileKeys = @($Comparisons | Group-Object ProfileKey | Where-Object Count -GT 1 | ForEach-Object Name)
 $MissingProfileKeys = @($ExpectedProfileKeys | Where-Object { $_ -notin $Comparisons.ProfileKey })
-$UnexpectedProfileKeys = @($Comparisons.ProfileKey | Where-Object { $_ -notin $ExpectedProfileKeys })
+$UnexpectedProfileKeys = @($Comparisons | Where-Object { $_.ProfileKey -notin $ExpectedProfileKeys } | ForEach-Object ProfileKey)
 $Findings = @($Comparisons | Where-Object Status -NE 'AcceptedUnchanged' | Sort-Object ProfileKey)
 $CanonicalText = @(
     "missing=$($MissingProfileKeys -join ',')"

@@ -241,6 +241,73 @@ Describe 'Profile-specific conflict baseline enforcement' -Tag 'Unit' {
     }
 }
 
+Describe 'Scheduled upstream evidence coverage' -Tag 'Unit' {
+    It 'reproduces the #311 finding when no profile artifacts were downloaded' {
+        # Preserve the original fingerprint even when the supported profiles change.
+        $MatrixPath = Join-Path $TestDrive 'issue-311-matrix.json'
+        @{
+            profiles = @(
+                @{ powerShellMajor = 7; powerShellMinor = 4; targetFramework = 'net8.0' }
+                @{ powerShellMajor = 7; powerShellMinor = 5; targetFramework = 'net9.0' }
+                @{ powerShellMajor = 7; powerShellMinor = 6; targetFramework = 'net10.0' }
+            )
+            lanes = @(
+                @{ platform = 'windows'; architecture = 'x64' }
+                @{ platform = 'linux'; architecture = 'x64' }
+                @{ platform = 'macos'; architecture = 'x64' }
+            )
+        } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $MatrixPath -Encoding UTF8
+
+        $Parameters = @{
+            EvidenceRoot = Join-Path $TestDrive 'not-downloaded'
+            TestMatrixPath = $MatrixPath
+            OutputPath = Join-Path $TestDrive 'issue-311-summary.json'
+        }
+        $ScriptPath = Join-Path $script:RepositoryRoot 'tools/New-DLLPickleProfileEvidenceSummary.ps1'
+        $Summary = & $ScriptPath @Parameters
+
+        $Summary.Comparisons | Should -HaveCount 0
+        $Summary.MissingProfileKeys | Should -HaveCount 9
+        $Summary.DuplicateProfileKeys | Should -HaveCount 0
+        $Summary.UnexpectedProfileKeys | Should -HaveCount 0
+        $Summary.Findings | Should -HaveCount 0
+        $Summary.AllProfileEvidencePresent | Should -BeFalse
+        $Summary.ReadyForCandidateUpdate | Should -BeFalse
+        $Summary.AggregateFindingFingerprint | Should -BeExactly 'cdd8caab74d5fccf150451553666212afa7b67947732ec752a87a2f1d676fc48'
+    }
+
+    It 'evaluates candidate readiness for <Case> evidence' -ForEach @(
+        @{ Case = 'unchanged'; Complete = $true; Ready = $true }
+        @{ Case = 'drifted'; Complete = $true; Ready = $false }
+        @{ Case = 'missing'; Complete = $false; Ready = $false }
+        @{ Case = 'duplicate'; Complete = $false; Ready = $false }
+        @{ Case = 'unexpected'; Complete = $false; Ready = $false }
+    ) {
+        $Root = Join-Path $TestDrive $Case
+        $Matrix = & (Join-Path $script:RepositoryRoot 'tools/New-DLLPicklePowerShellTestMatrix.ps1') -Compress | ConvertFrom-Json
+        $Keys = @($Matrix.include | ForEach-Object { 'ps{0}-{1}-{2}-{3}' -f $_.powerShellLine, $_.targetFramework, $_.platform, $_.architecture })
+        # Substitute one key to exercise duplicate/unexpected detection even at the expected count.
+        if ($Case -eq 'duplicate') { $Keys[0] = $Keys[1] }
+        if ($Case -eq 'unexpected') { $Keys[0] = 'ps7.6-net10.0-linux-arm64' }
+        for ($Index = 0; $Index -lt $Keys.Count; $Index++) {
+            if ($Index -eq 0 -and $Case -eq 'missing') { continue }
+            $Directory = New-Item -Path (Join-Path $Root $Index) -ItemType Directory -Force
+            $Status = if ($Index -eq 0 -and $Case -eq 'drifted') { 'Drifted' } else { 'AcceptedUnchanged' }
+            @{ ProfileKey = $Keys[$Index]; Status = $Status } | ConvertTo-Json |
+                Set-Content -LiteralPath (Join-Path $Directory.FullName 'baseline-comparison.json') -Encoding UTF8
+        }
+
+        $ScriptPath = Join-Path $script:RepositoryRoot 'tools/New-DLLPickleProfileEvidenceSummary.ps1'
+        $Summary = & $ScriptPath -EvidenceRoot $Root -OutputPath (Join-Path $Root 'summary.json')
+        $Summary.AllProfileEvidencePresent | Should -Be $Complete
+        $Summary.ReadyForCandidateUpdate | Should -Be $Ready
+        if ($Case -eq 'duplicate') { $Summary.DuplicateProfileKeys | Should -Be @($Keys[0]) }
+        if ($Case -eq 'unexpected') { $Summary.UnexpectedProfileKeys | Should -Be @($Keys[0]) }
+        if ($Case -eq 'missing') { $Summary.MissingProfileKeys | Should -Be @($Keys[0]) }
+        if ($Case -eq 'drifted') { $Summary.Findings.ProfileKey | Should -Be $Keys[0] }
+    }
+}
+
 Describe 'Finding fingerprint report deduplication' -Tag 'Unit' {
     It 'matches only the exact stable marker' {
         $ScriptPath = Join-Path $script:RepositoryRoot 'tools\Test-DLLPickleFindingFingerprintReported.ps1'

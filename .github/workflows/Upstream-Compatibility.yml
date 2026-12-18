@@ -212,7 +212,8 @@ jobs:
   profile-evidence:
     name: Upstream evidence ${{ matrix.powerShellVersion }} on ${{ matrix.platform }}
     needs: profile-matrix
-    if: ${{ needs.profile-matrix.result == 'success' }}
+    # Override implicit success(): pr-changes is skipped on schedules and manual dispatches.
+    if: ${{ !cancelled() && needs.profile-matrix.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -537,8 +538,9 @@ jobs:
 
   scheduled-upstream-compatibility:
     name: Validate latest upstream module compatibility
-    needs: scheduled-profile-evidence-report
-    if: ${{ always() && github.event_name != 'pull_request' && needs.scheduled-profile-evidence-report.result == 'success' }}
+    # A cell can upload an accepted comparison and still fail during cleanup.
+    needs: [profile-evidence-gate, scheduled-profile-evidence-report]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.profile-evidence-gate.result == 'success' && needs.scheduled-profile-evidence-report.result == 'success' }}
     runs-on: windows-2025
     permissions:
       actions: read
@@ -549,7 +551,7 @@ jobs:
     steps:
       - name: Create GitHub App token for candidate publication
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
