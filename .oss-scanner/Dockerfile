@@ -1,5 +1,5 @@
 # Keep the SDK image aligned with global.json; setup.ps1 checks the exact version.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404-noble@sha256:fe0fd4e93bd2fbb47c883b7a6369e5c8d3db8bf01cdc5981f6ee35fbdf3ff4fb
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
@@ -7,11 +7,11 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     POWERSHELL_TELEMETRY_OPTOUT=1 \
     NUGET_PACKAGES=/opt/nuget/packages
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates=20260816ubuntu0.24.04.2 \
-      curl=8.5.0-2ubuntu10.16 \
-      git=1:2.43.0-1ubuntu7.4 \
-      jq=1.7.1-3ubuntu0.24.04.2 \
+RUN apt-get update --error-on=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates=20261130ubuntu0.24.04.1 \
+      curl=8.5.0-2ubuntu10.17 \
+      git=1:2.43.0-1ubuntu7.5 \
+      jq=1.7.1-3ubuntu0.24.04.3 \
       python3=3.12.3-0ubuntu2.1 \
       procps=2:4.0.4-4ubuntu3.3 \
       libunwind8=1.6.2-3build1.1 \
