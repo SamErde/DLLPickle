@@ -341,6 +341,20 @@ Describe 'Exact PowerShell runtime matrix workflow guardrails' -Tag 'Unit' {
         $ScannerWorkflow | Should -Match ([regex]::Escape('.status == "passed"'))
     }
 
+    It 'runs upstream evidence after a successful matrix even when PR detection was skipped, unless cancelled' {
+        $MatrixJob = [regex]::Match($UpstreamWorkflow, '(?ms)^  profile-matrix:.*?(?=^  \S)').Value
+        $EvidenceJob = [regex]::Match($UpstreamWorkflow, '(?ms)^  profile-evidence:.*?(?=^  \S)').Value
+
+        # GitHub adds success() across the dependency chain unless the job has a status function.
+        [regex]::Match($MatrixJob, '(?m)^    if: (.+)$').Groups[1].Value.Trim() |
+            Should -BeExactly '${{ always() && (github.event_name != ''pull_request'' || needs.pr-changes.outputs.live_validation == ''true'') }}'
+        $EvidenceJob | Should -Match '(?m)^    needs: profile-matrix\s*$'
+        [regex]::Match($EvidenceJob, '(?m)^    if: (.+)$').Groups[1].Value.Trim() |
+            Should -BeExactly '${{ !cancelled() && needs.profile-matrix.result == ''success'' }}'
+        $EvidenceJob | Should -Match 'fail-fast: false'
+        $EvidenceJob | Should -Match 'Upload profile-aware upstream evidence\s+if: always\(\)'
+    }
+
     It 'requires successful profile-matrix generation whenever live upstream evidence is required' {
         $UpstreamWorkflow | Should -Match 'needs: \[pr-changes, profile-matrix, profile-evidence\]'
         $UpstreamWorkflow | Should -Match ([regex]::Escape("if (`$MatrixResult -ne 'success')"))

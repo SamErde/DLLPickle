@@ -212,7 +212,8 @@ jobs:
   profile-evidence:
     name: Upstream evidence ${{ matrix.powerShellVersion }} on ${{ matrix.platform }}
     needs: profile-matrix
-    if: ${{ needs.profile-matrix.result == 'success' }}
+    # Override implicit success(): pr-changes is skipped on schedules and manual dispatches.
+    if: ${{ !cancelled() && needs.profile-matrix.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
