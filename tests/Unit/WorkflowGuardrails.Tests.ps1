@@ -38,6 +38,13 @@ Describe 'Upstream compatibility workflow guardrails' -Tag 'Unit' {
         $UpstreamWorkflow | Should -Match ([regex]::Escape("'^src/DLLPickle/'"))
     }
 
+    It 'blocks candidate work on cancellation or a failed evidence job even if every comparison was uploaded' {
+        $CandidateJob = [regex]::Match($UpstreamWorkflow, '(?ms)^  scheduled-upstream-compatibility:.*?(?=^  \S|\z)').Value
+        $CandidateJob | Should -Match '(?m)^    needs: \[profile-evidence-gate, scheduled-profile-evidence-report\]\s*$'
+        [regex]::Match($CandidateJob, '(?m)^    if: (.+)$').Groups[1].Value.Trim() |
+            Should -BeExactly '${{ !cancelled() && github.event_name != ''pull_request'' && needs.profile-evidence-gate.result == ''success'' && needs.scheduled-profile-evidence-report.result == ''success'' }}'
+    }
+
     It 'fails closed instead of publishing partial dependency pin candidates that require review' {
         $UpstreamWorkflow | Should -Match ([regex]::Escape('$UpdateReport = ./tools/Update-DLLPickleDependencyPins.ps1 @UpdateParameters'))
         $UpstreamWorkflow | Should -Match ([regex]::Escape('if ($UpdateReport.ReviewRequired)'))

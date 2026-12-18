@@ -538,8 +538,9 @@ jobs:
 
   scheduled-upstream-compatibility:
     name: Validate latest upstream module compatibility
-    needs: scheduled-profile-evidence-report
-    if: ${{ always() && github.event_name != 'pull_request' && needs.scheduled-profile-evidence-report.result == 'success' }}
+    # A cell can upload an accepted comparison and still fail during cleanup.
+    needs: [profile-evidence-gate, scheduled-profile-evidence-report]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.profile-evidence-gate.result == 'success' && needs.scheduled-profile-evidence-report.result == 'success' }}
     runs-on: windows-2025
     permissions:
       actions: read
