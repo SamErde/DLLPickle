@@ -16,17 +16,25 @@ Describe 'Scanner and CI toolchain' -Tag 'Unit' {
     It 'selects global.json in every .NET setup step without a second SDK selector' {
         $Workflows = Get-ChildItem -LiteralPath (Join-Path $Root '.github/workflows') -File |
             Where-Object Extension -In '.yml', '.yaml'
-        $SetupCount = 0
+        $RequiredSteps = @{
+            'Build Module.yml' = 3
+            'Upstream-Compatibility.yml' = 3
+            'Validate-Packages.yml' = 1
+        }
         foreach ($Workflow in $Workflows) {
             $Yaml = Get-Content -LiteralPath $Workflow.FullName -Raw
-            $Yaml -match '(?m)^\s*dotnet-version\s*:' | Should -BeFalse -Because $Workflow.Name
-            $Steps = [regex]::Matches($Yaml, '(?ms)^ +(?:- +)?uses: actions/setup-dotnet@.*?(?=^ *- |\z)')
-            $SetupCount += $Steps.Count
+            $Yaml -match '(?m)^ +["'']?dotnet-version["'']?\s*:' | Should -BeFalse -Because $Workflow.Name
+            $Steps = [regex]::Matches($Yaml, '(?ims)^ +(?:- +)?uses: +["'']?actions/setup-dotnet@.*?(?=^ *- |\z)')
+            if ($RequiredSteps.ContainsKey($Workflow.Name)) {
+                $Steps.Count | Should -Be $RequiredSteps[$Workflow.Name] -Because $Workflow.Name
+            }
             foreach ($Step in $Steps) {
-                $Step.Value | Should -Match '(?m)^ +global-json-file: global\.json\s*$' -Because $Workflow.Name
+                $Step.Value | Should -MatchExactly '(?m)^ +global-json-file: +(["'']?)global\.json\1 *(?:#.*)?\r?$' -Because $Workflow.Name
             }
         }
-        $SetupCount | Should -BeGreaterThan 0
+        foreach ($Name in $RequiredSteps.Keys) {
+            $Workflows.Name | Should -Contain $Name
+        }
     }
 
     It 'rejects a different installed SDK before downloading any tools' {
