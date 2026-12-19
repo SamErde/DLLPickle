@@ -532,3 +532,311 @@ if (!$Rejected) { throw 'Accepted a substituted requester.' }
         }
     }
 }
+
+Describe 'Real consumer probe' -Tag Unit {
+    BeforeAll {
+        . "$script:Tools/DLLPickle.Collection.ps1"
+        $Modules = @{ S = 'Az.Storage'; E = 'ExchangeOnlineManagement'; T = 'MicrosoftTeams'; G = 'Microsoft.Graph.Authentication'; A = 'Az.Accounts' }
+        $Targets = @{ S = 'Get-AzStorageAccount'; E = 'Get-ConnectionInformation'; T = 'Get-Team'; G = 'Connect-MgGraph'; A = 'Get-AzContext' }
+        $Probe = Join-Path $script:Tools 'Invoke-DLLPickleConsumerProbe.ps1'
+        $Runtime = @{
+            PowerShellVersion = $PSVersionTable.PSVersion.ToString()
+            DotNetVersion = [Environment]::Version.ToString()
+            TargetFramework = "net$([Environment]::Version.Major).0"
+            Architecture = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
+            Platform = if ($IsWindows) { 'windows' } elseif ($IsLinux) { 'linux' } else { 'macos' }
+        }
+
+        function Write-TestManifest {
+            <# .SYNOPSIS
+            Writes one private script module. Only fixed event labels cross the fixture boundary.
+            #>
+            param($Directory, $Name, $Body)
+            $null = [IO.Directory]::CreateDirectory($Directory)
+            $Body | Set-Content -LiteralPath "$Directory/$Name.psm1"
+            "@{ RootModule = '$Name.psm1'; ModuleVersion = '1.2.3'; FunctionsToExport = '*'; AliasesToExport = @() }" |
+                Set-Content -LiteralPath "$Directory/$Name.psd1"
+            Join-Path $Directory "$Name.psd1"
+        }
+
+        function Initialize-TestFixture {
+            <# .SYNOPSIS
+            Emit independent import and invocation markers. Graph and Storage are lookup-only tripwires.
+            #>
+            param($Directory, $Id, $Fault, $Mode)
+            $Action = if ($Mode -eq 'original') { 'SilentlyContinue' } else { 'Stop' }
+            $Allowed = 'must call the Connect-MicrosoftTeams cmdlet before calling any other cmdlets'
+            $Effect = switch ("$Id/$Fault") {
+                'E/denied' { "Mark denied; Write-Error '$Allowed'" }
+                'E/halt' { "Mark halt; throw 'fixture-private'" }
+                'T/allowed' { "Mark allowed; Write-Error '$Allowed'" }
+                'T/mixed' { "Mark allowed; Write-Error '$Allowed'; Mark unexpected; Write-Error 'fixture-private'" }
+                default { '' }
+            }
+            $Body = @"
+function Mark([string]`$Label) { [IO.File]::AppendAllText('events.txt', "`$Label ") }
+Mark i$Id
+function $($Targets[$Id]) {
+    [CmdletBinding()] param()
+    if (`$PSBoundParameters['ErrorAction'] -ne '$Action') { Mark mismatch; throw 'fixture-private' }
+    Mark c$Id
+    $Effect
+}
+"@
+            if ($Id -eq 'E' -and $Fault -eq 'import') { $Body += "`nthrow 'fixture-private'" }
+            if ($Id -eq 'E' -and $Mode -eq 'original' -and !$Effect) {
+                # A new named context distinguishes a stale import snapshot even when Default already holds both files.
+                $Body = $Body.Replace('Mark cE', @"
+Mark cE
+    `$Context = [Runtime.Loader.AssemblyLoadContext]::new('probe-test', `$false)
+    foreach (`$File in 'System.Security.Cryptography.Pkcs.dll','System.Diagnostics.DiagnosticSource.dll') {
+        `$null = `$Context.LoadFromAssemblyPath((Join-Path `$PSHOME `$File))
+    }
+"@)
+            }
+            $Shadow = "function Get-ConnectionInformation { [IO.File]::AppendAllText('events.txt', 'shadow ') }"
+            if ($Id -eq 'S' -and $Fault -eq 'source') { $Body += "`n$Shadow" }
+            if ($Id -eq 'S' -and $Fault -eq 'root') {
+                $null = Write-TestManifest -Directory "$Directory/../decoy" -Name $Modules.E -Body $Shadow
+                $Body += "`nImport-Module `"`$PSScriptRoot/../decoy/ExchangeOnlineManagement.psd1`" -Global -Force"
+            }
+            Write-TestManifest -Directory $Directory -Name $Modules[$Id] -Body "$Body`nExport-ModuleMember -Function Get-*, Connect-*"
+        }
+
+        function Invoke-TestProbe {
+            <# .SYNOPSIS
+            Exercise the actual probe, transport and diagnostic reader in a fresh child for each case.
+            #>
+            param($Mode, $Steps, $Fault, $Events)
+            $Work = [IO.Directory]::CreateTempSubdirectory().FullName
+            try {
+                $Cache = Join-Path $Work 'modules'
+                $Manifests = @{}
+                $Live = @{}
+                $Names = foreach ($Char in $Steps.ToCharArray()) {
+                    $Id = [string]$Char
+                    $Name = $Modules[$Id]
+                    $Root = if ($Fault -eq 'source') { "$Cache/shared" } else { "$Cache/$Id" }
+                    $Manifests[$Name] = Initialize-TestFixture -Directory $Root -Id $Id -Fault $Fault -Mode $Mode
+                    $Live["$Name/1.2.3"] = $true
+                    $Name
+                }
+                $Nonce = [guid]::NewGuid().ToString('N')
+                $Source = (Get-FileHash $Probe).Hash
+                $Case = @{
+                    Key = "test/$Nonce"; Mode = $Mode; Id = $Nonce; Preload = $false
+                    Order = if ($Mode -eq 'original') { $Names } else { $Steps }
+                    Exchange = '1.2.3'; Graph = '1.2.3'
+                }
+                $Request = $Case + @{
+                    Profile = $Runtime; Executable = [Environment]::ProcessPath; ModuleCache = $Cache
+                    Nonce = $Nonce; Source = $Source; Manifest = "$Work/bundle/DLLPickle.psd1"; Manifests = $Manifests
+                    ExchangeRoot = "$Cache/E"; GraphRoot = "$Cache/G"; AzRoot = "$Cache/A"; TeamsRoot = "$Cache/T"
+                }
+                $Receipt = Invoke-DLLPickleConsumerChild -Request $Request -Work $Work -Executable $Request.Executable
+                Assert-DLLPickleTransportTime $Request.TransportMilliseconds
+                $Digest = Get-DLLPickleConsumerDigest $Receipt
+                Assert-DLLPickleReceipt $Receipt $Case $Nonce $Source $Digest
+                ([IO.File]::ReadAllText("$Work/events.txt")).TrimEnd() | Should -BeExactly $Events
+                ($Receipt | ConvertTo-Json -Depth 20 -Compress) | Should -Not -Match 'fixture-private'
+                $Data = $Receipt.Evidence
+                $Data.Id | Should -BeExactly $Nonce
+                $Data.PowerShell | Should -BeExactly $Runtime.PowerShellVersion
+                $Data.Clr | Should -BeExactly $Runtime.DotNetVersion
+                $Data.Platform | Should -BeExactly $Runtime.Platform
+                $Data.Architecture | Should -BeExactly $Runtime.Architecture
+                foreach ($Field in 'Rows','Scopes','Failures','Commands','Phases','Snapshots','Transitions') {
+                    if ($Data[$Field] -isnot [array]) { throw "Missing or malformed $Field array." }
+                }
+                $Data.Rows.Count | Should -Be 0
+                $Data.Scopes.Count | Should -Be 0
+                $Inputs = @{ Runtime = $Runtime; Live = $Live }
+                $Status = Get-DLLPickleDiagnosticStatus $Data $Case $Inputs
+                if (!$Fault -or $Fault -eq 'allowed') {
+                    $Status | Should -BeExactly 'observed'
+                    $Data.Failures.Count | Should -Be 0
+                    if ($Steps -eq 'SE') {
+                        { Assert-DLLPickleReceipt $Receipt $Case 'stale' $Source $Digest } | Should -Throw '*Stale*'
+                        $Copy = $Receipt | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+                        $Copy.Evidence.Commands[0].InRoot = $false
+                        { Assert-DLLPickleReceipt $Copy $Case $Nonce $Source $Digest } | Should -Throw '*Stale*'
+                        { Get-DLLPickleDiagnosticStatus $Copy.Evidence $Case $Inputs } | Should -Throw '*Unverified probe*'
+                        $Copy.Evidence.Commands[0].InRoot = $true
+                        $Copy.Evidence.Transitions[-1].Assets = $Copy.Evidence.Transitions[1].Assets
+                        { Assert-TestFinal $Copy.Evidence } | Should -Throw '*stale final*'
+                        $Copy.Evidence.Transitions = $Copy.Evidence.Transitions[0..3]
+                        { Get-DLLPickleDiagnosticStatus $Copy.Evidence $Case $Inputs } | Should -Throw '*Incomplete phase*'
+                    }
+                } else {
+                    $Status | Should -BeExactly 'incomplete'
+                    $Data.Failures.Count | Should -Be 1
+                    $Data.Failures[0] | Should -Match '^Line [0-9]+ RuntimeException 0x[0-9A-F]{8}$'
+                    $Anchor = switch ($Fault) {
+                        'context' { 'throw "Missing or ambiguous $ContextName.' }
+                        'requester' { 'throw "Missing or substituted requester' }
+                        { $_ -in 'source','root' } { "throw 'Shadowed command.'" }
+                    }
+                    if ($Anchor) {
+                        $Hit = @(Select-String -LiteralPath $Probe -SimpleMatch $Anchor)
+                        $Hit.Count | Should -Be 1
+                        $Data.Failures[0] | Should -BeLike "Line $($Hit[0].LineNumber) *"
+                    }
+                }
+                $Data
+            } finally {
+                Remove-Item -LiteralPath $Work -Recurse -Force
+            }
+        }
+
+        function Assert-TestSequence {
+            <# .SYNOPSIS
+            Check every entry even when the diagnostic reader short-circuits on an incomplete receipt.
+            #>
+            param($Actual, [string[]]$Expected, [switch]$Snapshot)
+            if ($Actual -isnot [array] -or $Actual.Count -ne $Expected.Count) { throw 'Wrong sequence length.' }
+            for ($Index = 0; $Index -lt $Expected.Count; $Index++) {
+                $Value = $Actual[$Index]
+                if ($Snapshot) {
+                    if ($Value.Assets -isnot [array]) { throw 'Missing snapshot assets.' }
+                    $Value = $Value.Step
+                }
+                if ($Value -isnot [string] -or $Value -cne $Expected[$Index]) { throw "Unexpected entry at $Index." }
+            }
+        }
+
+        function Assert-TestFinal {
+            <# .SYNOPSIS
+            Distinguish actual post-command content from relabeled earlier snapshots.
+            #>
+            param($Data)
+            $Final = @($Data.Transitions[-1].Assets | Where-Object Context -CEQ 'probe-test')
+            if ($Final.Count -ne 1) { throw 'Missing or stale final assets.' }
+            $Before = @($Data.Snapshots[0]) + @($Data.Transitions | Where-Object Step -Like 'import/*')
+            @($Before.Assets | Where-Object Context -CEQ 'probe-test').Count | Should -Be 0
+            $Command = $Data.Transitions | Where-Object Step -CEQ 'command/Get-ConnectionInformation'
+            $Seen = @($Command.Assets | Where-Object Context -CEQ 'probe-test')
+            $Seen.Count | Should -Be 1
+            $Pkcs = Join-Path $PSHOME 'System.Security.Cryptography.Pkcs.dll'
+            foreach ($Asset in $Final[0], $Seen[0]) {
+                $Asset.Identity | Should -BeExactly ([Reflection.AssemblyName]::GetAssemblyName($Pkcs).FullName)
+                $Asset.Asset | Should -BeExactly 'runtime/System.Security.Cryptography.Pkcs.dll'
+                $Asset.Hash | Should -BeExactly (Get-FileHash $Pkcs).Hash
+            }
+            $File = Join-Path $PSHOME 'System.Diagnostics.DiagnosticSource.dll'
+            ($Data.Tracked -is [array]) | Should -BeTrue
+            $Tracked = @($Data.Tracked | Where-Object Alc -CEQ 'probe-test')
+            $Tracked.Count | Should -Be 1
+            $Tracked[0].FullName | Should -BeExactly ([Reflection.AssemblyName]::GetAssemblyName($File).FullName)
+            $Tracked[0].Sha256 | Should -BeExactly (Get-FileHash $File).Hash.ToLowerInvariant()
+            $Tracked[0].Platform | Should -BeExactly $Runtime.Platform
+            $Tracked[0].Architecture | Should -BeExactly $Runtime.Architecture
+        }
+
+        function Assert-TestCommand {
+            <# .SYNOPSIS
+            Check each command up to the exact boundary at which it was rejected.
+            #>
+            param($Item, $Id, $Fault, [switch]$Activated)
+            $Item.Module | Should -BeExactly $Modules[$Id]
+            $Item.Target | Should -BeExactly $Targets[$Id]
+            $Item.Activated | Should -BeOfType [bool]
+            $Item.Activated | Should -Be $Activated.IsPresent
+            $Item.Version | Should -BeExactly '1.2.3'
+            $Source = if ($Fault -eq 'source') { $Modules.S } else { $Modules[$Id] }
+            $Item.Source | Should -BeExactly $Source
+            $Item.InRoot | Should -BeOfType [bool]
+            $Item.InRoot | Should -Be ($Fault -ne 'root')
+            if ($Fault -in 'root','source') {
+                $Item.State | Should -BeExactly 'lookup'
+                $Item.Contains('Errors') | Should -BeFalse
+                return
+            }
+            $TeamsError = $Id -eq 'T' -and $Fault -in 'allowed','mixed'
+            $Rejected = $Fault -in 'denied','halt' -or ($Id -eq 'T' -and $Fault -eq 'mixed')
+            ($Item.Errors -is [array]) | Should -BeTrue
+            if ($TeamsError -or $Rejected) {
+                $Item.Errors.Count | Should -BeGreaterThan 0
+                foreach ($Entry in $Item.Errors) { $Entry | Should -Match '^\w+:0x[0-9A-F]{8}$' }
+            } else {
+                $Item.Errors.Count | Should -Be 0
+            }
+            if ($Rejected) {
+                $Item.State | Should -BeExactly 'execute'
+                $Item.Contains('ErrorDisposition') | Should -BeFalse
+            } else {
+                $Item.State | Should -BeExactly 'complete'
+                $Disposition = if ($TeamsError) { 'teams-not-connected' } else { 'none' }
+                $Item.ErrorDisposition | Should -BeExactly $Disposition
+            }
+        }
+    }
+
+    # S = Storage, E = Exchange, T = Teams, G = Graph, A = Accounts. Expectations are independent of the worker plan.
+    It '<CaseName>' -ForEach @(
+        @{ CaseName = '#174 Storage then Exchange'; Order = 'SE'; Events = 'iS iE cE' }
+        @{ CaseName = '#174 Exchange then Storage'; Order = 'ES'; Events = 'iE iS cE' }
+        @{ CaseName = '#174 rejects suppressed Exchange error'; Order = 'ES'; Events = 'iE iS cE denied'; Fault = 'denied' }
+        @{ CaseName = '#174 stops on import error'; Order = 'SE'; Events = 'iS iE'; Fault = 'import' }
+        @{ CaseName = '#174 rejects wrong source in same root'; Order = 'ES'; Events = 'iE iS'; Fault = 'source' }
+        @{ CaseName = '#174 rejects same source outside root'; Order = 'ES'; Events = 'iE iS'; Fault = 'root' }
+        @{ CaseName = 'original clean profile'; Order = 'ETGA'; Events = 'iE iT iG iA cE cT cA' }
+        @{ CaseName = 'original permits disconnected Teams'; Order = 'ETGA'; Events = 'iE iT iG iA cE cT allowed cA'; Fault = 'allowed' }
+        @{ CaseName = 'original rejects mixed Teams errors'; Order = 'ETGA'; Events = 'iE iT iG iA cE cT allowed unexpected'; Fault = 'mixed' }
+    ) {
+        $Fault = $_.Fault
+        $Result = Invoke-TestProbe -Mode original -Steps $Order -Fault $Fault -Events $Events
+        $Imports = @($Order.ToCharArray() | ForEach-Object { "import/$($Modules[[string]$_])" })
+        $Phases = @('host') + $Imports
+        if (!$Fault -or $Fault -eq 'allowed') { $Phases += 'complete' }
+        Assert-TestSequence -Actual $Result.Phases -Expected $Phases
+        Assert-TestSequence -Actual $Result.Snapshots -Expected 'start' -Snapshot
+        $Steps = @($Imports)
+        if ($Fault -eq 'import') {
+            $Steps = @($Imports[0])
+            $Result.Commands.Count | Should -Be 0
+        } else {
+            $Calls = switch ([string]$Fault) {
+                'mixed' { 'ET' }
+                { $_ -in 'denied','source','root' } { 'E' }
+                default { $Order }
+            }
+            $Result.Commands.Count | Should -Be $Calls.Length
+            foreach ($Index in 0..($Calls.Length - 1)) {
+                $Id = [string]$Calls[$Index]
+                $Command = $Result.Commands[$Index]
+                Assert-TestCommand -Item $Command -Id $Id -Fault $Fault
+                if ($Command.State -eq 'complete') { $Steps += "command/$($Targets[$Id])" }
+            }
+        }
+        if (!$Fault -or $Fault -eq 'allowed') {
+            $Steps += 'final'
+            Assert-TestFinal $Result
+        }
+        Assert-TestSequence -Actual $Result.Transitions -Expected $Steps -Snapshot
+    }
+
+    It '<CaseName>' -ForEach @(
+        @{ CaseName = 'active GE stops at private context'; Mode = 'active'; Order = 'GE'; Events = 'iG'; First = 'G'; Fault = 'context' }
+        @{ CaseName = 'active EG stops at requester'; Mode = 'active'; Order = 'EG'; Events = 'iE cE'; First = 'E'; Fault = 'requester' }
+        @{ CaseName = 'deferred GE probes Exchange first'; Mode = 'deferred'; Order = 'GE'; Events = 'iG iE cE'; First = 'E'; Fault = 'requester' }
+        @{ CaseName = 'deferred GE rejects terminating error'; Mode = 'deferred'; Order = 'GE'; Events = 'iG iE cE halt'; First = 'E'; Fault = 'halt' }
+    ) {
+        $Result = Invoke-TestProbe -Mode $Mode -Steps $Order -Fault $Fault -Events $Events
+        $Imports = @("import/$First")
+        $Snapshots = @('start')
+        if ($Mode -eq 'deferred') {
+            $Imports = @('import/G','import/E')
+            $Snapshots += 'G','E'
+        }
+        Assert-TestSequence -Actual $Result.Phases -Expected (@('host') + $Imports + "probe/$First")
+        Assert-TestSequence -Actual $Result.Snapshots -Expected $Snapshots -Snapshot
+        $Result.Commands.Count | Should -Be 1
+        Assert-TestCommand -Item $Result.Commands[0] -Id $First -Fault $Fault -Activated
+        if ($Fault -ne 'halt') { $Imports += "command/$($Targets[$First])" }
+        Assert-TestSequence -Actual $Result.Transitions -Expected $Imports -Snapshot
+        if ($Mode -eq 'deferred' -and $Fault -eq 'requester') {
+            $Collapsed = @(@{ Step = 'start G E'; Assets = @() })
+            { Assert-TestSequence -Actual $Collapsed -Expected $Snapshots -Snapshot } | Should -Throw '*sequence length*'
+        }
+    }
+}
