@@ -574,7 +574,7 @@ Describe 'Real consumer probe' -Tag Unit {
                 default { '' }
             }
             $Body = @"
-function Mark([string]`$Label) { [IO.File]::AppendAllText('events.txt', "`$Label ") }
+function Mark([string]`$Label) { [IO.File]::AppendAllText([IO.Path]::GetFullPath('../../events.txt', `$PSScriptRoot), "`$Label ") }
 Mark i$Id
 function $($Targets[$Id]) {
     [CmdletBinding()] param()
@@ -594,7 +594,7 @@ Mark cE
     }
 "@)
             }
-            $Shadow = "function Get-ConnectionInformation { [IO.File]::AppendAllText('events.txt', 'shadow ') }"
+            $Shadow = "function Get-ConnectionInformation { [IO.File]::AppendAllText([IO.Path]::GetFullPath('../../events.txt', `$PSScriptRoot), 'shadow ') }"
             if ($Id -eq 'S' -and $Fault -eq 'source') { $Body += "`n$Shadow" }
             if ($Id -eq 'S' -and $Fault -eq 'root') {
                 $null = Write-TestManifest -Directory "$Directory/../decoy" -Name $Modules.E -Body $Shadow
@@ -603,13 +603,62 @@ Mark cE
             Write-TestManifest -Directory $Directory -Name $Modules[$Id] -Body "$Body`nExport-ModuleMember -Function Get-*, Connect-*"
         }
 
+        function Get-TestWorkRoot {
+            <# .SYNOPSIS
+            Use a single spelling of the owned macOS directory without assuming that /var is an alias.
+            #>
+            param([string]$Original)
+            if (!$IsMacOS -or !$Original.StartsWith('/var/', [StringComparison]::Ordinal)) { return $Original }
+            try {
+                $Target = [IO.Directory]::ResolveLinkTarget('/var', $true)
+                if ($Target.FullName -cne '/private/var') { throw }
+                $Candidate = "/private$Original"
+                $Proof = [guid]::NewGuid().ToString('N')
+                [IO.File]::WriteAllText("$Original/$Proof", $Proof)
+                if ([IO.DirectoryInfo]::new($Candidate).LinkTarget -or
+                    [IO.FileInfo]::new("$Candidate/$Proof").LinkTarget -or
+                    [IO.File]::ReadAllText("$Candidate/$Proof") -cne $Proof) { throw }
+                $Candidate
+            } catch { throw 'Unverified fixture root.' }
+        }
+
+        function Get-TestTraceFailure {
+            <# .SYNOPSIS
+            Report only a bounded hint when a parsed receipt precedes the first fixture marker.
+            #>
+            param($Data, $Nonce)
+            if ($Data.Id -isnot [string] -or $Data.Id -cne $Nonce -or
+                $Data.Failures -isnot [array] -or $Data.Failures.Count -ne 1 -or
+                $Data.Failures[0] -isnot [string] -or $Data.Failures[0] -cnotmatch '\ALine ([0-9]+) RuntimeException 0x[0-9A-F]{8}\z' -or
+                $Data.Phases -isnot [array]) { return 'unknown' }
+            $Line = $Matches[1]
+            foreach ($Field in 'Commands','Transitions','Rows','Scopes','Snapshots') {
+                if ($Data[$Field] -isnot [array] -or $Data[$Field].Count) { return 'unknown' }
+            }
+            $Guards = @{
+                executable = 'Wrong executable.'
+                profile = 'Unexpected stock host.'
+                home = 'The host did not isolate its application data.'
+                identity = 'Child started with identity assemblies loaded.'
+            }
+            foreach ($Key in $Guards.Keys) {
+                $Hit = @(Select-String -LiteralPath $Probe -SimpleMatch "throw '$($Guards[$Key])'")
+                if ($Hit.Count -ne 1 -or [string]$Hit[0].LineNumber -cne $Line) { continue }
+                if ($Key -eq 'executable' -and !$Data.Phases.Count) { return 'executable' }
+                if ($Key -ne 'executable' -and $Data.Phases.Count -eq 1 -and
+                    $Data.Phases[0] -is [string] -and $Data.Phases[0] -ceq 'host') { return $Key }
+            }
+            'unknown'
+        }
+
         function Invoke-TestProbe {
             <# .SYNOPSIS
             Exercise the actual probe, transport and diagnostic reader in a fresh child for each case.
             #>
             param($Mode, $Steps, $Fault, $Events)
-            $Work = [IO.Directory]::CreateTempSubdirectory().FullName
+            $Original = [IO.Directory]::CreateTempSubdirectory().FullName
             try {
+                $Work = Get-TestWorkRoot $Original
                 $Cache = Join-Path $Work 'modules'
                 $Manifests = @{}
                 $Live = @{}
@@ -637,9 +686,15 @@ Mark cE
                 Assert-DLLPickleTransportTime $Request.TransportMilliseconds
                 $Digest = Get-DLLPickleConsumerDigest $Receipt
                 Assert-DLLPickleReceipt $Receipt $Case $Nonce $Source $Digest
-                ([IO.File]::ReadAllText("$Work/events.txt")).TrimEnd() | Should -BeExactly $Events
-                ($Receipt | ConvertTo-Json -Depth 20 -Compress) | Should -Not -Match 'fixture-private'
                 $Data = $Receipt.Evidence
+                if (($Receipt | ConvertTo-Json -Depth 20 -Compress) -match 'fixture-private') { throw 'Private fixture text in receipt.' }
+                if (![IO.File]::Exists("$Work/events.txt")) {
+                    $Category = Get-TestTraceFailure $Data $Nonce
+                    throw "Missing fixture trace ($Category)."
+                }
+                try { $Trace = [IO.File]::ReadAllText("$Work/events.txt").TrimEnd() }
+                catch { throw 'Unreadable fixture trace.' }
+                if ($Trace -cne $Events) { throw 'Unexpected fixture trace.' }
                 $Data.Id | Should -BeExactly $Nonce
                 $Data.PowerShell | Should -BeExactly $Runtime.PowerShellVersion
                 $Data.Clr | Should -BeExactly $Runtime.DotNetVersion
@@ -684,7 +739,7 @@ Mark cE
                 }
                 $Data
             } finally {
-                Remove-Item -LiteralPath $Work -Recurse -Force
+                Remove-Item -LiteralPath $Original -Recurse -Force
             }
         }
 
