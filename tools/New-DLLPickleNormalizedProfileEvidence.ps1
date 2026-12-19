@@ -143,6 +143,10 @@ foreach ($RequiredPath in @($InventoryPath, $ConflictMatrixPath, $ScenarioEviden
 $Inventory = Get-Content -LiteralPath $InventoryPath -Raw | ConvertFrom-Json -ErrorAction Stop
 $Matrix = Get-Content -LiteralPath $ConflictMatrixPath -Raw | ConvertFrom-Json -ErrorAction Stop
 $ScenarioEvidence = Get-Content -LiteralPath $ScenarioEvidencePath -Raw | ConvertFrom-Json -ErrorAction Stop
+if ($ScenarioEvidence.SchemaVersion -eq 2 -or $ScenarioEvidence.ConsumerSuite -or
+    'ExchangeOnlineManagement' -in $Inventory.Modules.Name) {
+    throw 'Missing or failed consumer evidence. Diagnostic evidence cannot qualify or replace an accepted snapshot.'
+}
 $ValidationGaps = Get-Content -LiteralPath $ValidationGapsPath -Raw | ConvertFrom-Json -ErrorAction Stop
 
 $ProfileKey = [string]$Inventory.ProfileKey
@@ -330,6 +334,7 @@ $Content = [ordered]@{
     }
     scenarios = $NormalizedScenarios
 }
+
 
 $FingerprintEnvelope = [pscustomobject]@{ schemaVersion = 1; content = $Content }
 $ContentFingerprint = Get-DLLPickleNormalizedEvidenceFingerprint -Evidence $FingerprintEnvelope

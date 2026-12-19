@@ -235,12 +235,16 @@ function Get-DLLPickleScenarioFingerprint {
 
         [Parameter(Mandatory)]
         [AllowEmptyCollection()]
-        [object[]]$Scenario
+        [object[]]$Scenario,
+
+        [ValidatePattern('^[0-9a-f]{64}$')]
+        [string]$ConsumerDigest
     )
 
     $CanonicalRows = @(
-        'schema=scenario-fingerprint-v2'
+        if ($ConsumerDigest) { 'schema=scenario-fingerprint-v3' } else { 'schema=scenario-fingerprint-v2' }
         "profile=$ProfileKey"
+        if ($ConsumerDigest) { "consumer=$ConsumerDigest" }
         foreach ($ScenarioResult in @(Get-DLLPickleOrdinalSequence -InputObject @($Scenario) -KeySelector {
                     param($Item)
                     '{0}{3}{1:D10}{3}{2}' -f $Item.ScenarioId, [int]$Item.OrderIndex, [bool]$Item.DllPicklePreloaded, [char]0

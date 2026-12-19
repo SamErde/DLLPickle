@@ -39,6 +39,11 @@ param (
     [string]$OutputPath,
 
     [Parameter()]
+    [string]$ConsumerArchiveRoot,
+
+    [switch]$Collection,
+
+    [Parameter()]
     [switch]$Strict
 )
 
@@ -80,6 +85,18 @@ $ProfilePolicy = @($Policy.runtimeProfiles | Where-Object {
 if ($ProfilePolicy.Count -ne 1) {
     throw "No unique dependency-policy profile matches '$($Inventory.ProfileKey)'."
 }
+if ($Collection) {
+    $Parameters = @{
+        Inventory = $Inventory
+        PowerShellExecutable = $ResolvedPowerShellExecutable
+        Manifest = $ResolvedDLLPickleManifestPath
+        OutputPath = [IO.Path]::GetFullPath($OutputPath)
+        ArchiveRoot = $ConsumerArchiveRoot
+    }
+    & "$PSScriptRoot/Invoke-DLLPickleConsumerSuite.ps1" @Parameters
+    throw 'Diagnostic collection cannot qualify a scenario.'
+}
+
 $ModulePolicyByName = @{}
 foreach ($ModulePolicy in @($Policy.monitoredModules)) {
     $ModulePolicyByName[[string]$ModulePolicy.name] = $ModulePolicy

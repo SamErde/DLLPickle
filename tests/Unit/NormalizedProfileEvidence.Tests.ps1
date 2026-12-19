@@ -204,6 +204,14 @@ BeforeAll {
 }
 
 Describe 'Normalized exact-profile upstream evidence' -Tag 'Unit' {
+    It 'requires the consumer suite for an Exchange inventory' {
+        $Fixture = Get-NormalizedEvidenceFixture -Root (Join-Path $TestDrive 'exchange')
+        $Inventory = Get-Content $Fixture.InventoryPath -Raw | ConvertFrom-Json
+        $Inventory.Modules[0].Name = 'ExchangeOnlineManagement'
+        $Inventory | ConvertTo-Json -Depth 40 | Set-Content $Fixture.InventoryPath
+        { Invoke-NormalizerFixture -Fixture $Fixture -OutputPath "$TestDrive/rejected.json" } | Should -Throw '*Missing or failed consumer evidence*'
+    }
+
     It 'preserves reviewable selections without runner-specific absolute paths' {
         $Fixture = Get-NormalizedEvidenceFixture -Root (Join-Path $TestDrive 'first-root')
         $OutputPath = Join-Path $TestDrive 'normalized.json'

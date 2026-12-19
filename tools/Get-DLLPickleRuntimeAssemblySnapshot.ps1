@@ -64,6 +64,8 @@ param(
     [string[]]$ModuleSearchPath,
 
     [Parameter()]
+    [switch]$Collection,
+
     [switch]$Strict
 )
 
@@ -180,7 +182,16 @@ try {
     }
     if ($PreloadDllPickleManifest) { $ChildArguments += @('-PreloadManifest', $PreloadDllPickleManifest) }
     if ($ProbeCommand) { $ChildArguments += @('-ProbeCommand', $ProbeCommand) }
-    if ($Strict.IsPresent) {
+    if ($Collection) {
+        . "$PSScriptRoot/DLLPickle.ConsumerEvidence.ps1"
+        $Work = [IO.Directory]::CreateTempSubdirectory('dp-snapshot-').FullName
+        try {
+            $ChildArguments += '-StrictMode'
+            $ChildArguments[$ChildArguments.IndexOf('-ResultPath') + 1] = Join-Path $Work 'result.json'
+            Invoke-DLLPickleConsumerChild -Request @{ SnapshotArguments = $ChildArguments } -Work $Work -Executable $ResolvedPowerShellExecutable
+            [IO.File]::Move((Join-Path $Work 'result.json'), $TempResult)
+        } finally { [IO.Directory]::Delete($Work, $true) }
+    } elseif ($Strict.IsPresent) {
         $ChildArguments += '-StrictMode'
         $Raw = & $ResolvedPowerShellExecutable @ChildArguments 2>&1
         if ($LASTEXITCODE -ne 0) {

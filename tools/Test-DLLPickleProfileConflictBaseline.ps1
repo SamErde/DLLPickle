@@ -53,6 +53,10 @@ $ErrorActionPreference = 'Stop'
 $Policy = Get-Content -LiteralPath $PolicyPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 $Matrix = Get-Content -LiteralPath $ConflictMatrixPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 $ScenarioEvidence = Get-Content -LiteralPath $ScenarioEvidencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+if ($ScenarioEvidence.SchemaVersion -eq 2 -or $ScenarioEvidence.ConsumerSuite -or
+    'ExchangeOnlineManagement' -in $Policy.monitoredModules.name) {
+    throw 'Missing or failed consumer evidence. Diagnostic evidence cannot qualify or replace an accepted snapshot.'
+}
 $NormalizedEvidence = Get-Content -LiteralPath $NormalizedEvidencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 
 $CandidateEvidenceFingerprint = Get-DLLPickleNormalizedEvidenceFingerprint -Evidence $NormalizedEvidence

@@ -24,6 +24,10 @@ param (
     [string]$OutputPath,
 
     [Parameter()]
+    [switch]$Collection,
+
+    [string]$JobStatus,
+
     [switch]$Strict
 )
 
@@ -41,7 +45,18 @@ $ExpectedProfileKeys = @(
 )
 
 $Comparisons = @(
-    if (Test-Path -LiteralPath $EvidenceRoot -PathType Container) {
+    if ($Collection) {
+        . "$PSScriptRoot/DLLPickle.Collection.ps1"
+        if ($ExpectedProfileKeys.Count -ne 9 -or @($ExpectedProfileKeys | Sort-Object -Unique).Count -ne 9) { throw 'Invalid matrix.' }
+        foreach ($RuntimeProfile in $Matrix.profiles) {
+            $Line = ([version]$RuntimeProfile.powerShellVersion).ToString(2)
+            foreach ($Lane in $Matrix.lanes) {
+                $Key = "ps$Line-$($RuntimeProfile.targetFramework)-$($Lane.platform)-$($Lane.architecture)"
+                $Name = "upstream-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$($RuntimeProfile.powerShellVersion)-$($Lane.platform)-$($Lane.architecture)"
+                Get-DLLPickleBlockedFinding (Join-Path $EvidenceRoot $Name) $Key $Line $JobStatus
+            }
+        }
+    } elseif (Test-Path -LiteralPath $EvidenceRoot -PathType Container) {
         foreach ($ComparisonFile in @(Get-ChildItem -LiteralPath $EvidenceRoot -File -Filter 'baseline-comparison.json' -Recurse | Sort-Object FullName)) {
             $Comparison = Get-Content -LiteralPath $ComparisonFile.FullName -Raw | ConvertFrom-Json -ErrorAction Stop
             [PSCustomObject]@{
@@ -65,6 +80,9 @@ $DuplicateProfileKeys = @($Comparisons | Group-Object ProfileKey | Where-Object 
 $MissingProfileKeys = @($ExpectedProfileKeys | Where-Object { $_ -notin $Comparisons.ProfileKey })
 $UnexpectedProfileKeys = @($Comparisons | Where-Object { $_.ProfileKey -notin $ExpectedProfileKeys } | ForEach-Object ProfileKey)
 $Findings = @($Comparisons | Where-Object Status -NE 'AcceptedUnchanged' | Sort-Object ProfileKey)
+if ($Collection) {
+    $MissingProfileKeys = @($Comparisons | Where-Object Status -CEQ MissingCell | ForEach-Object ProfileKey)
+}
 $CanonicalText = @(
     "missing=$($MissingProfileKeys -join ',')"
     "unexpected=$($UnexpectedProfileKeys -join ',')"
@@ -74,10 +92,11 @@ $CanonicalText = @(
 $FingerprintBytes = [System.Text.Encoding]::UTF8.GetBytes($CanonicalText)
 $AggregateFingerprint = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::HashData($FingerprintBytes)).Replace('-', '').ToLowerInvariant()
 $Complete = $Comparisons.Count -eq $ExpectedProfileKeys.Count -and $MissingProfileKeys.Count -eq 0 -and $UnexpectedProfileKeys.Count -eq 0 -and $DuplicateProfileKeys.Count -eq 0
-$Ready = $Complete -and $Findings.Count -eq 0
+$Ready = !$Collection -and $Complete -and $Findings.Count -eq 0
+if ($Collection) { $Complete = $false }
 
 $Summary = [PSCustomObject]@{
-    SchemaVersion = 1
+    SchemaVersion = if ($Collection) { 2 } else { 1 }
     GeneratedAtUtc = [System.DateTimeOffset]::UtcNow.ToString('o')
     ExpectedProfileKeys = @($ExpectedProfileKeys)
     Comparisons = @($Comparisons | Sort-Object ProfileKey)
