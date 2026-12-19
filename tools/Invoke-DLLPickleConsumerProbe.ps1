@@ -41,6 +41,7 @@ $Roots = [ordered]@{
     modules = $Request.ModuleCache
 }
 $Hashes = @{}
+$ScopedNames = @((Get-DLLPickleScope).Values | ForEach-Object { $_.assembly[0] } | Sort-Object -Unique)
 $Evidence.Snapshots = [Collections.Generic.List[object]]::new()
 
 function Write-BindingSnapshot {
@@ -50,7 +51,8 @@ function Write-BindingSnapshot {
     param([string]$Step, [switch]$Transition)
     $Observed = foreach ($Context in [Runtime.Loader.AssemblyLoadContext]::All) {
         foreach ($Assembly in $Context.Assemblies) {
-            if ($Assembly.GetName().Name -notmatch '^(Microsoft\.Identity|System\.Identity|Azure\.(Core|Identity)$|System\.ClientModel$|Microsoft\.Bcl\.Cryptography$|System\.Formats\.Asn1$|System\.Security\.Cryptography\.(Pkcs|ProtectedData)$)') { continue }
+            $Name = $Assembly.GetName().Name
+            if ($Name -notin $ScopedNames -and $Name -notmatch '^(Microsoft\.Identity|System\.Identity|Azure\.(Core|Identity)$|System\.ClientModel$|Microsoft\.Bcl\.Cryptography$|System\.Formats\.Asn1$|System\.Security\.Cryptography\.(Pkcs|ProtectedData)$)') { continue }
             [pscustomobject]@{
                 Context = $Context.Name
                 Identity = $Assembly.FullName

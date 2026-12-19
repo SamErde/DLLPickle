@@ -1130,7 +1130,7 @@
   ],
   "exports": []
  },
- "7.4.21-host": {
+ "7.4.21-windows-x64-host": {
   "assembly": [
    "System.Security.Cryptography.Pkcs",
    "8.0.0.0",
@@ -1138,7 +1138,7 @@
    "b03f5f7f11d50a3a"
   ],
   "parentScope": {},
-  "path": "runtime/7.4.21/System.Security.Cryptography.Pkcs.dll",
+  "path": "runtime/7.4.21-windows-x64/System.Security.Cryptography.Pkcs.dll",
   "sha256": "32EADBCD71FC7C72D576A2EBC3BE3F8080CFC8BA1A17461CA128A5C2FDAC5559",
   "scope": "Microsoft.Bcl.Cryptography",
   "typeList": [],
@@ -1147,7 +1147,41 @@
   "refs": [],
   "exports": []
  },
- "7.5.12-host": {
+ "7.4.21-linux-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "8.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.4.21-linux-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "C1AE429354341F5FFF377F0600BE367526D820473078E1787D0CDFBD38C88DF1",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.4.21-macos-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "8.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.4.21-macos-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "39620734C7680AC64705B6CA1BB78FFACFB63C20273A22224FD948A8EA37E78E",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.5.12-windows-x64-host": {
   "assembly": [
    "System.Security.Cryptography.Pkcs",
    "9.0.0.0",
@@ -1155,7 +1189,7 @@
    "b03f5f7f11d50a3a"
   ],
   "parentScope": {},
-  "path": "runtime/7.5.12/System.Security.Cryptography.Pkcs.dll",
+  "path": "runtime/7.5.12-windows-x64/System.Security.Cryptography.Pkcs.dll",
   "sha256": "8B8B0EE463E4C17B2678A61A75DA0FF5B78AFC66291841D10A56963D811E8531",
   "scope": "Microsoft.Bcl.Cryptography",
   "typeList": [],
@@ -1164,7 +1198,41 @@
   "refs": [],
   "exports": []
  },
- "7.6.7-host": {
+ "7.5.12-linux-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "9.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.5.12-linux-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "91A2B8EB0A00DBE00A04BB8C9B8AD8F721DE20DE1A45180470A5E8E9E9C29933",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.5.12-macos-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "9.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.5.12-macos-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "16F98E4E75B0CBD63C201B75988F1BADE12CF5776E1D38798C847B6D572338BF",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.6.7-windows-x64-host": {
   "assembly": [
    "System.Security.Cryptography.Pkcs",
    "10.0.0.0",
@@ -1172,8 +1240,42 @@
    "b03f5f7f11d50a3a"
   ],
   "parentScope": {},
-  "path": "runtime/7.6.7/System.Security.Cryptography.Pkcs.dll",
+  "path": "runtime/7.6.7-windows-x64/System.Security.Cryptography.Pkcs.dll",
   "sha256": "DDA174D0135B4EF08A72F978672662C4466730C7AC3D8308E7BA363B64766B9A",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.6.7-linux-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "10.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.6.7-linux-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "5D2E607CD5656D186FC5E63A58B7254449DEEE5279F4406AC70925847DA3A074",
+  "scope": "Microsoft.Bcl.Cryptography",
+  "typeList": [],
+  "memberList": [],
+  "special": [],
+  "refs": [],
+  "exports": []
+ },
+ "7.6.7-macos-x64-host": {
+  "assembly": [
+   "System.Security.Cryptography.Pkcs",
+   "10.0.0.0",
+   "",
+   "b03f5f7f11d50a3a"
+  ],
+  "parentScope": {},
+  "path": "runtime/7.6.7-macos-x64/System.Security.Cryptography.Pkcs.dll",
+  "sha256": "BEEE37D144B9D7EA2F68EB86576AC33A3945DADF6DE8088A237271D80896E751",
   "scope": "Microsoft.Bcl.Cryptography",
   "typeList": [],
   "memberList": [],

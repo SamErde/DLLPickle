@@ -85,6 +85,7 @@ try {
     $Ledger.Inputs = $Inputs
     $Ledger.Source = Get-DLLPickleConsumerDigest $Inputs
     $Ledger.Stage = 'workers'
+    Assert-DLLPickleLedger $Ledger $Plan $Inventory.ProfileKey
     Save-DLLPickleLedger $Ledger $OutputPath
     $Root = Split-Path $OutputPath
     for ($Index = 0; $Index -lt $Plan.Count; $Index++) {

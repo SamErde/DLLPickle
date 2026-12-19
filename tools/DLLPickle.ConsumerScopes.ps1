@@ -6,8 +6,21 @@ function Get-DLLPickleScope {
     #>
     $Text = [IO.File]::ReadAllText("$PSScriptRoot/consumer-scopes.v1.json").Replace([string][char]13, '')
     $Digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Text)))
-    if ($Digest -cne '46F8569385C91F94EE4D35BDC76FCCD10C1DB386FFBAC7D9D8AAE9E8DF4BEC12') { throw 'Changed scope data.' }
+    if ($Digest -cne '814D33BBE687B91BCF8E6DEA9121DE65D86A752E7323E5B0AECC9034015CDE2B') { throw 'Changed scope data.' }
     $Text | ConvertFrom-Json -AsHashtable
+}
+
+function Get-DLLPickleRuntimeScope {
+    <# .SYNOPSIS
+    Select one reviewed host file, even when two platforms share an assembly identity and MVID.
+    #>
+    param($Scopes, $Runtime)
+    $Id = "$($Runtime.PowerShellVersion)-$($Runtime.Platform)-$($Runtime.Architecture)"
+    $Path = "runtime/$Id/System.Security.Cryptography.Pkcs.dll"
+    $Selected = @($Scopes.Values | Where-Object path -CEQ $Path)
+    if ($Selected.Count -ne 1 -or "$Id-host" -cnotin $Scopes.psbase.Keys -or
+        $Scopes["$Id-host"].path -cne $Path) { throw 'Missing or ambiguous runtime scope.' }
+    $Selected[0]
 }
 
 function Get-DLLPickleAssetKey {
@@ -18,7 +31,7 @@ function Get-DLLPickleAssetKey {
     $Prefix, $Path = $Asset.Split('/', 2)
     $Base = switch ($Prefix) {
         'bundle' { "bundle/$($Request.Profile.TargetFramework)" }
-        'runtime' { "runtime/$($Request.Profile.PowerShellVersion)" }
+        'runtime' { "runtime/$($Request.Profile.PowerShellVersion)-$($Request.Profile.Platform)-$($Request.Profile.Architecture)" }
         'exchange' { "ExchangeOnlineManagement/$($Request.Exchange)/netCore" }
         'graph' { "Microsoft.Graph.Authentication/$($Request.Graph)" }
         'az' { "Az.Accounts/$($Request.AzVersion)" }
@@ -120,6 +133,7 @@ function Read-DLLPickleEdge {
     #>
     param([string]$Phase)
     $Scopes = Get-DLLPickleScope
+    $HostFile = Get-DLLPickleRuntimeScope $Scopes $Request.Profile
     $Loaded = @{}
     foreach ($Assembly in [AppDomain]::CurrentDomain.GetAssemblies()) {
         if ($Assembly.IsDynamic -or !$Assembly.Location) { continue }
@@ -133,7 +147,7 @@ function Read-DLLPickleEdge {
         if ($Key -like 'ExchangeOnlineManagement/*' -and !$Key.StartsWith("ExchangeOnlineManagement/$($Request.Exchange)/")) { continue }
         if ($Key -like 'Microsoft.Graph.Authentication/*' -and !$Key.StartsWith("Microsoft.Graph.Authentication/$($Request.Graph)/")) { continue }
         if ($Key -like 'bundle/*' -and !$Key.StartsWith("bundle/$($Request.Profile.TargetFramework)/")) { continue }
-        if ($Key -like 'runtime/*' -and !$Key.StartsWith("runtime/$($Request.Profile.PowerShellVersion)/")) { continue }
+        if ($Key -like 'runtime/*' -and $Key -cne $HostFile.path) { continue }
         if ($Key -like 'Az.Accounts/*' -and !$Request.Order.Contains('A')) { continue }
         if ($Key -like 'MicrosoftTeams/*' -and !$Request.Order.Contains('T')) { continue }
         $Edges = [Collections.Generic.List[object]]::new()

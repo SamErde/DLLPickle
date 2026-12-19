@@ -155,6 +155,18 @@ function Assert-DLLPickleLedger {
     if ($Ledger.Inputs -or $Ledger.Source -or $Ledger.Stage -in 'workers','blocked') {
         if (!$Ledger.Inputs -or $Ledger.Source -isnot [string] -or (Get-DLLPickleConsumerDigest $Ledger.Inputs) -cne $Ledger.Source -or
             $Ledger.Inputs.Profile -cne $ProfileKey -or $Ledger.Inputs.Commit -cne $Ledger.Commit) { throw 'Wrong input binding.' }
+        $Runtime = $Ledger.Inputs.Runtime
+        $Matrix = Get-Content "$PSScriptRoot/../build/powershell-test-matrix.json" -Raw | ConvertFrom-Json
+        $Profiles = @($Matrix.profiles | Where-Object powerShellVersion -CEQ $Runtime.PowerShellVersion)
+        $Assets = @($Matrix.archiveAssets | Where-Object {
+            $_.powerShellVersion -ceq $Runtime.PowerShellVersion -and $_.platform -ceq $Runtime.Platform -and
+            $_.architecture -ceq $Runtime.Architecture
+        })
+        if ($Profiles.Count -ne 1 -or $Assets.Count -ne 1 -or $Runtime.Architecture -cne 'x64' -or
+            $Profiles[0].dotnetRuntimeVersion -cne $Runtime.DotNetVersion -or $Profiles[0].targetFramework -cne $Runtime.TargetFramework -or
+            $ProfileKey -cne "ps$($Profiles[0].powerShellMajor).$($Profiles[0].powerShellMinor)-$($Runtime.TargetFramework)-$($Runtime.Platform)-x64") {
+            throw 'Wrong runtime for expected profile.'
+        }
     }
     foreach ($Worker in $Ledger.Workers) {
         if ($Worker.Key -isnot [string] -or $Worker.Nonce -isnot [string] -or $Worker.Nonce -cnotmatch '^[a-f0-9]{32}$') { throw 'Malformed launch key.' }
@@ -358,6 +370,20 @@ function Assert-DLLPickleAbsentRequester {
         $Asset -cin $Result.Rows.Requester -or $Asset -cin $Result.Rows.Facade) { throw 'Contradictory requester absence.' }
 }
 
+function Assert-DLLPickleRuntimeOwner {
+    <# .SYNOPSIS
+    Cross-check each PKCS walk with the direct observation and final Default asset.
+    #>
+    param($Result, $Record, $Spec)
+    $Identity = "$($Spec.assembly[0]), Version=$($Spec.assembly[1]), Culture=neutral, PublicKeyToken=$($Spec.assembly[3])"
+    $Final = @($Result.Transitions | Where-Object Step -CEQ 'final')
+    $Assets = @($Final.Assets | Where-Object Asset -CEQ 'runtime/System.Security.Cryptography.Pkcs.dll')
+    if ($Final.Count -ne 1 -or $Assets.Count -ne 1 -or $Result.Pkcs -cne $Assets[0].Asset -or
+        $Result.PkcsHash -cne $Spec.sha256 -or $Record.Hash -cne $Spec.sha256 -or $Assets[0].Hash -cne $Spec.sha256 -or
+        $Record.Context -cne 'Default' -or $Assets[0].Context -cne 'Default' -or
+        $Record.Identity -cne $Identity -or $Assets[0].Identity -cne $Identity) { throw 'Unverified runtime PKCS owner.' }
+}
+
 function Assert-DLLPickleWalk {
     <# .SYNOPSIS
     Validate the finite manifest independently of which rows the worker supplied.
@@ -365,8 +391,9 @@ function Assert-DLLPickleWalk {
     param($Result, $Case, $Runtime)
     . "$PSScriptRoot/DLLPickle.ConsumerScopes.ps1"
     $All = Get-DLLPickleScope
+    $HostFile = Get-DLLPickleRuntimeScope $All $Runtime
     $Prefixes = @(
-        "ExchangeOnlineManagement/$($Case.Exchange)/"; "bundle/$($Runtime.TargetFramework)/"; "runtime/$($Runtime.PowerShellVersion)/"
+        "ExchangeOnlineManagement/$($Case.Exchange)/"; "bundle/$($Runtime.TargetFramework)/"; $HostFile.path
         if ($Case.Graph -ne 'none') { "Microsoft.Graph.Authentication/$($Case.Graph)/" }
         if ($Case.Order -eq 'TE') { 'MicrosoftTeams/8.1.0/' }
         if ($Case.Order -eq 'AE') { 'Az.Accounts/5.5.5/' }
@@ -393,6 +420,7 @@ function Assert-DLLPickleWalk {
                 }
                 continue
             }
+            if ($Spec.path -ceq $HostFile.path) { Assert-DLLPickleRuntimeOwner $Result $Record $HostFile }
             $Tokens = @(
                 foreach ($Text in ($Spec.typeList + $Spec.memberList)) { [int]$Text.Split(' ')[0] }
                 foreach ($Item in $Spec.special) { [int]$Item[0] }

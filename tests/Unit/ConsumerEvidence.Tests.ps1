@@ -157,6 +157,11 @@ Describe 'Credential-free consumer evidence' -Tag Unit {
             Snapshots = @(@{ Step = 'start' }, @{ Step = 'preload'; Assets = $Loaded }, @{ Step = 'E'; Assets = $Loaded + @($Pkcs) })
         }
         Assert-DLLPickleConsumerCoverage -Result $Record -Case $Case -RuntimeProfile $HostInfo
+        foreach ($Tfm in 'net8.0','net9.0') {
+            $HostInfo.TargetFramework = $Tfm
+            { Assert-DLLPickleDirectShape $Record $Case $HostInfo } | Should -Throw '*Bcl.Cryptography coverage*'
+        }
+        $HostInfo.TargetFramework = 'net10.0'
         $DeferredCase = @{ Id = $Case.Id; Graph = $Case.Graph; Order = $Case.Order; Preload = $Case.Preload; Exchange = $Case.Exchange; Mode = 'deferred' }
         $Final = $Record.Snapshots[-1].Assets
         $Record.Snapshots[-1].Assets = $Loaded
@@ -285,11 +290,50 @@ Describe 'Blocked collection contract' -Tag Unit {
         $Late.AggregateFindingFingerprint | Should -Not -Be $First.AggregateFindingFingerprint
     }
 
-    It 'keeps all 34 reviewed paths, including shared bytes and nested ASN.1' {
+    It 'selects exactly one platform-specific PKCS file for each declared runtime' {
         . "$script:Tools/DLLPickle.ConsumerScopes.ps1"
         $Scopes = Get-DLLPickleScope
-        $Scopes.Count | Should -Be 34
-        @($Scopes.Values.sha256 | Sort-Object -Unique).Count | Should -Be 32
+        foreach ($Version in '7.4.21','7.5.12','7.6.7') {
+            foreach ($Platform in 'windows','linux','macos') {
+                $Request = @{ Profile = @{ PowerShellVersion = $Version; Platform = $Platform; Architecture = 'x64' } }
+                $Spec = Get-DLLPickleRuntimeScope $Scopes $Request.Profile
+                $Spec.path | Should -BeExactly "runtime/$Version-$Platform-x64/System.Security.Cryptography.Pkcs.dll"
+                Get-DLLPickleAssetKey 'runtime/System.Security.Cryptography.Pkcs.dll' | Should -BeExactly $Spec.path
+                $Spec.refs.Count | Should -Be 0
+                $Spec.typeList.Count | Should -Be 0
+            }
+        }
+        $Request.Profile.Architecture = 'arm64'
+        { Get-DLLPickleRuntimeScope $Scopes $Request.Profile } | Should -Throw
+        $Request.Profile.Architecture = 'x64'
+        $Scopes['copy'] = $Spec
+        { Get-DLLPickleRuntimeScope $Scopes $Request.Profile } | Should -Throw
+    }
+
+    It 'rejects a different RID even with matching PKCS identity and self-consistent final hash' {
+        . "$script:Tools/DLLPickle.ConsumerScopes.ps1"
+        $Scopes = Get-DLLPickleScope
+        $Spec = $Scopes['7.4.21-linux-x64-host']
+        $Other = $Scopes['7.4.21-macos-x64-host']
+        $Spec.sha256 | Should -Not -Be $Other.sha256
+        $Identity = 'System.Security.Cryptography.Pkcs, Version=8.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a'
+        $Asset = @{ Context = 'Default'; Identity = $Identity; Hash = $Spec.sha256; Asset = 'runtime/System.Security.Cryptography.Pkcs.dll' }
+        $Result = @{ Pkcs = $Asset.Asset; PkcsHash = $Asset.Hash; Transitions = @(@{ Step = 'final'; Assets = @($Asset) }) }
+        $Record = @{ Hash = $Spec.sha256; Identity = $Identity; Context = 'Default' }
+        { Assert-DLLPickleRuntimeOwner $Result $Record $Spec } | Should -Not -Throw
+        $Record.Hash = $Other.sha256
+        { Assert-DLLPickleRuntimeOwner $Result $Record $Spec } | Should -Throw
+        $Record.Hash = $Spec.sha256
+        $Result.PkcsHash = $Other.sha256
+        $Asset.Hash = $Other.sha256
+        { Assert-DLLPickleRuntimeOwner $Result $Record $Spec } | Should -Throw
+    }
+
+    It 'keeps all 34 original files plus six platform PKCS files, including shared bytes and nested ASN.1' {
+        . "$script:Tools/DLLPickle.ConsumerScopes.ps1"
+        $Scopes = Get-DLLPickleScope
+        $Scopes.Count | Should -Be 40
+        @($Scopes.Values.sha256 | Sort-Object -Unique).Count | Should -Be 38
         $Bcl = $Scopes['3.11.1-Microsoft.Bcl.Cryptography']
         $Bcl.typeList.Count | Should -Be 10
         $Bcl.memberList.Count | Should -Be 57
@@ -303,10 +347,19 @@ Describe 'Blocked collection contract' -Tag Unit {
         Initialize-DLLPickleLedger '7.6' $Key $Path ([datetime]::UtcNow)
         $Ledger = Read-DLLPickleReceipt $Path
         $Ledger.Stage = 'workers'
-        $Runtime = [ordered]@{ Platform = 'windows'; Architecture = 'x64'; PowerShellVersion = '7.6.7'; DotNetVersion = '10.0.13' }
+        $Runtime = [ordered]@{ Platform = 'windows'; Architecture = 'x64'; PowerShellVersion = '7.6.7'; DotNetVersion = '10.0.13'; TargetFramework = 'net10.0' }
         $Ledger.Inputs = [ordered]@{
             Profile = $Key; Runtime = $Runtime; Commit = $Ledger.Commit; Lock = 'old'
             Live = [ordered]@{ 'Az.Storage/9.8.0' = 'one'; 'ExchangeOnlineManagement/3.11.1' = 'two' }
+        }
+        $Ledger.Source = Get-DLLPickleConsumerDigest $Ledger.Inputs
+        Assert-DLLPickleLedger $Ledger $Plan $Key
+        foreach ($Property in 'Platform','Architecture','PowerShellVersion','DotNetVersion','TargetFramework') {
+            $Saved = $Runtime[$Property]
+            $Runtime[$Property] = if ($Property -eq 'Platform') { 'linux' } else { 'unexpected' }
+            $Ledger.Source = Get-DLLPickleConsumerDigest $Ledger.Inputs
+            { Assert-DLLPickleLedger $Ledger $Plan $Key } | Should -Throw '*runtime*'
+            $Runtime[$Property] = $Saved
         }
         $Ledger.Source = Get-DLLPickleConsumerDigest $Ledger.Inputs
         $Slot = $Ledger.Workers[4]
@@ -370,7 +423,7 @@ $Library = $Default.LoadFromAssemblyPath($ProviderPath)
 $Consumer = $Default.LoadFromAssemblyPath($File)
 $Family = $Library.GetName().Name
 $Target = "$Family/0.0.0.0"
-$Request = @{ Profile = @{ TargetFramework = 'test'; PowerShellVersion = 'test' }; Order = 'E' }
+$Request = @{ Profile = @{ TargetFramework = 'test'; PowerShellVersion = '7.4.21'; Platform = 'linux'; Architecture = 'x64' }; Order = 'E' }
 $Expected = @{
     path = 'bundle/test/Consumer.dll'; sha256 = (Get-FileHash $File).Hash
     assembly = @($Consumer.GetName().Name, '0.0.0.0'); scope = $Family
@@ -386,7 +439,8 @@ function Get-BindingAsset($Path) {
     throw 'Not selected.'
 }
 function Get-BindingHash($Path) { (Get-FileHash $Path).Hash }
-function Get-DLLPickleScope { [ordered]@{ synthetic = $Expected } }
+$HostScope = (Get-DLLPickleScope)['7.4.21-linux-x64-host']
+function Get-DLLPickleScope { [ordered]@{ synthetic = $Expected; '7.4.21-linux-x64-host' = $HostScope } }
 $Evidence = @{ Scopes = [Collections.Generic.List[object]]::new() }
 $Failures = [Collections.Generic.List[string]]::new()
 Get-DLLPickleScopeScan $Consumer $Expected
@@ -415,6 +469,14 @@ if (!$Rejected) { throw 'Accepted a substituted requester.' }
     }
 
     It 'rejects a missing downstream scan despite a direct or passive provider' {
+        foreach ($Pair in @(
+            @{ Scope = 'Microsoft.Graph.Authentication/2.42.0/Microsoft.Graph.Authentication.dll'; Asset = 'graph/Microsoft.Graph.Authentication.dll' }
+            @{ Scope = 'Az.Accounts/5.5.5/Microsoft.Azure.PowerShell.Authentication.dll'; Asset = 'az/Microsoft.Azure.PowerShell.Authentication.dll' }
+        )) {
+            $Record = @{ Phase = 'walk'; Path = $Pair.Scope }
+            $Result = @{ Transitions = @(@{ Step = 'pre-walk'; Assets = @(@{ Asset = $Pair.Asset }) }); Rows = @() }
+            { Assert-DLLPickleAbsentRequester $Record $Result } | Should -Throw '*Contradictory*'
+        }
         $Record = @{ Phase = 'walk'; Path = 'ExchangeOnlineManagement/3.11.1/netCore/Microsoft.Bcl.Cryptography.dll' }
         $Result = @{ Transitions = @(@{ Step = 'pre-walk'; Assets = @() }); Rows = @() }
         Assert-DLLPickleAbsentRequester $Record $Result
@@ -430,7 +492,7 @@ if (!$Rejected) { throw 'Accepted a substituted requester.' }
         $Receipt = @{ Key = $Plan[8].Key; Mode = 'active'; Source = 'b'; Nonce = 'a'; Evidence = $Evidence }
         $Digest = Get-DLLPickleConsumerDigest $Receipt
         Assert-DLLPickleReceipt $Receipt $Plan[8] a b $Digest
-        { Assert-DLLPickleWalk $Evidence $Plan[8] @{ TargetFramework = 'net10.0'; PowerShellVersion = '7.6.7' } } | Should -Throw '*Missing walk*'
+        { Assert-DLLPickleWalk $Evidence $Plan[8] @{ TargetFramework = 'net10.0'; PowerShellVersion = '7.6.7'; Platform = 'linux'; Architecture = 'x64' } } | Should -Throw '*Missing walk*'
     }
 
     It 'isolates the predeclared ledger from PrepareModuleOutput cleanup' {
