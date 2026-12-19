@@ -46,10 +46,12 @@ Estimates the Pester import candidate across module paths.
 ### EXAMPLE 2
 
 ```powershell
-Get-ModuleImportCandidate -Name "PSReadLine" -Scope CurrentUser
+Get-ModuleImportCandidate -Name "PSReadLine" -Scope CurrentUser |
+    Select-Object Name, Version, Path
 ```
 
-Searches current-user paths for a PSReadLine candidate.
+Starts with current-user directories. Check `Path` because the same version
+can also appear in an all-users installation.
 
 ### EXAMPLE 3
 
@@ -84,7 +86,10 @@ HelpMessage: ''
 
 ### -Scope
 
-Limits the search to modules installed for the CurrentUser, AllUsers, or Any (default) scope.
+Filters the initial directory search to CurrentUser, AllUsers or Any (default).
+The subsequent name lookup searches all available copies. The reported scope
+describes the initial root and can differ from a returned module's location.
+Use `Path` to verify each result.
 
 ```yaml
 Type: System.String
