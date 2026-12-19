@@ -49,6 +49,14 @@ if ($IsMacOS) {
                     }
                     $Actual = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
                     $Category = Get-HomeCategory $Actual
+                    # Compare spellings only. A match grants no access to the returned path.
+                    if ($Category -ceq 'outside') {
+                        if (!$Work.StartsWith('/private/var/', [StringComparison]::Ordinal) -or $Work.Length -le '/private/var/'.Length) {
+                            $Category = 'no-pair'
+                        } elseif ($Actual.Equals($Work.Substring('/private'.Length) + '/Library/Application Support', [StringComparison]::Ordinal)) {
+                            $Category = 'var-spelling'
+                        }
+                    }
                     $Value = '-'
                     if ($Category -ceq 'exact') {
                         $File = [IO.FileInfo]::new("$Actual/sentinel")
@@ -66,9 +74,12 @@ if ($IsMacOS) {
                 <# .SYNOPSIS
                 Bind exactly one receipt to its launch and its independent sentinel.
                 #>
-                param([string]$Frame, $Nonce, $Token)
-                if ($Frame -cnotmatch '\A([0-9a-f]{32})\|(exact|empty|outside|unexpected-inside)\|(-|[0-9a-f]{32})\z') { return 'unknown' }
+                param([string]$Frame, $Nonce, $Token, [string]$Work)
+                if ($Frame -cnotmatch '\A([0-9a-f]{32})\|(exact|empty|outside|unexpected-inside|var-spelling|no-pair)\|(-|[0-9a-f]{32})\z') { return 'unknown' }
                 if ($Matches[1] -cne $Nonce) { return 'stale' }
+                $HasPair = $Work.StartsWith('/private/var/', [StringComparison]::Ordinal) -and $Work.Length -gt '/private/var/'.Length
+                if (($HasPair -and $Matches[2] -ceq 'no-pair') -or
+                    (!$HasPair -and $Matches[2] -cin 'outside', 'var-spelling')) { return 'unknown' }
                 if ($Matches[2] -ceq 'exact') {
                     if ($Matches[3] -ceq '-') { return 'unknown' }
                     if ($Matches[3] -cne $Token) { return 'foreign' }
@@ -158,10 +169,10 @@ if ($IsMacOS) {
                     $Bytes = [byte[]]::new($Proof.Length)
                     $Proof.ReadExactly($Bytes, 0, $Bytes.Length)
                     $Frame = [Text.Encoding]::ASCII.GetString($Bytes)
-                    $Result = Get-HomeProof -Frame $Frame -Nonce $Nonce -Token $Tokens[$Case]
+                    $Result = Get-HomeProof -Frame $Frame -Nonce $Nonce -Token $Tokens[$Case] -Work $Work
                     if ($Case -ceq 'negative' -and $Result -ceq 'exact') {
-                        if ((Get-HomeProof -Frame $Frame -Nonce $Nonce -Token $Tokens.first) -cne 'foreign' -or
-                            (Get-HomeProof -Frame $Frame -Nonce ([guid]::NewGuid().ToString('N')) -Token $Tokens[$Case]) -cne 'stale') { throw }
+                        if ((Get-HomeProof -Frame $Frame -Nonce $Nonce -Token $Tokens.first -Work $Work) -cne 'foreign' -or
+                            (Get-HomeProof -Frame $Frame -Nonce ([guid]::NewGuid().ToString('N')) -Token $Tokens[$Case] -Work $Work) -cne 'stale') { throw }
                     }
                 } catch { $Result = 'unknown' }
                 finally {
@@ -179,7 +190,8 @@ if ($IsMacOS) {
                 foreach ($Key in $Parent.Keys) {
                     if (![string]::Equals($Parent[$Key], [Environment]::GetEnvironmentVariable($Key), [StringComparison]::Ordinal)) { throw 'Parent changed.' }
                 }
-                if ($Timer.ElapsedMilliseconds -ge 60000 -or $Result -cnotin 'exact', 'empty', 'outside', 'unexpected-inside') { throw 'Home category unknown.' }
+                if ($Timer.ElapsedMilliseconds -ge 60000 -or
+                    $Result -cnotin 'exact', 'empty', 'outside', 'unexpected-inside', 'var-spelling', 'no-pair') { throw 'Home category unknown.' }
                 if ($Result -cne 'exact') { throw "Home category $Result." }
             }
 
