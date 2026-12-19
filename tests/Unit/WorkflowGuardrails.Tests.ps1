@@ -277,11 +277,26 @@ Describe 'PowerShell support lifecycle workflow guardrails' -Tag 'Unit' {
         $lifecycleWorkflow | Should -Match '(?ms)Discover servicing and support-contract updates.*?GH_TOKEN: \$\{\{ github\.token \}\}'
     }
 
+    It 'separates read-only verification from trusted main publication' {
+        $Workflow = Get-Content -LiteralPath $LifecycleWorkflowPath -Raw
+        $Validation, $Publication = $Workflow -split '(?m)^  publish-patch-proposal:'
+        $Validation | Should -Not -Match 'contents: write|issues: write|pull-requests: write|secrets\.APP'
+        $Validation | Should -Match 'Scheduled -LifecycleEvidencePath'
+        $Validation | Should -Match 'merge-multiple: false'
+        $Validation | Should -Match 'CandidateSha256'
+        $Validation | Should -Match 'ArchiveSha256'
+        $Validation | Should -Match "(?m)^    if: .*policy_current == 'true'.*has_patch == 'true'"
+        ([regex]::Matches($Publication, "(?m)^    if: .*success\(\).*!cancelled\(\).*github.ref == 'refs/heads/main'")).Count | Should -Be 2
+        ([regex]::Matches($Publication, 'Main -ne \$env:GITHUB_SHA')).Count | Should -BeGreaterOrEqual 2
+        $Publication | Should -Match 'Unexpected proposal paths'
+        $Publication | Should -Match '(?s)support-contract-warning:.*lifecycle-policy-gate:.*DISCOVERY_RESULT.*LIFECYCLE_POLICY_CURRENT'
+    }
+
     It 'keeps discovery read-only and scopes repository writes to fingerprinted publication jobs' {
         $lifecycleWorkflow = Get-Content -LiteralPath $LifecycleWorkflowPath -Raw
 
         $lifecycleWorkflow | Should -Match '(?ms)^permissions:\s+contents: read\s*$'
-        $lifecycleWorkflow | Should -Match '(?ms)^  finalize-patch-proposal:.*?permissions:\s+contents: write\s+pull-requests: write'
+        $lifecycleWorkflow | Should -Match '(?ms)^  publish-patch-proposal:.*?permissions:\s+contents: write\s+pull-requests: write'
         $lifecycleWorkflow | Should -Match '(?ms)^  support-contract-warning:.*?permissions:\s+contents: read\s+issues: write'
         $lifecycleWorkflow | Should -Match "(?m)^    if: .*needs\.discover\.outputs\.support_review == 'true'.*github\.event_name == 'schedule' \|\| inputs\.publish"
         $lifecycleWorkflow | Should -Match ([regex]::Escape('automation/powershell-patch-$($Fingerprint.Substring(0, 16))'))

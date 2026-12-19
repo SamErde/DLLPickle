@@ -85,7 +85,7 @@ jobs:
         id: lifecycle-policy
         continue-on-error: true
         shell: pwsh
-        run: ./tools/Test-DLLPickleRuntimeProfilePolicy.ps1 -Mode Scheduled
+        run: ./tools/Test-DLLPickleRuntimeProfilePolicy.ps1 -Mode Scheduled -LifecycleEvidencePath ./artifacts/lifecycle/powershell-support-update.json
 
       - name: Upload support discovery evidence
         if: always()
@@ -99,7 +99,7 @@ jobs:
   candidate-runtime:
     name: Validate proposed PowerShell ${{ matrix.powerShellVersion }} on ${{ matrix.platform }}
     needs: discover
-    if: ${{ needs.discover.outputs.has_patch == 'true' }}
+    if: ${{ success() && needs.discover.outputs.policy_current == 'true' && needs.discover.outputs.has_patch == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -137,7 +137,16 @@ jobs:
               MatrixPath = './downloaded-support-discovery/candidate-test-matrix.json'
               PassThru = $true
           }
+          $CandidateHash = (Get-FileHash -LiteralPath $Parameters.MatrixPath).Hash
+          $Matrix = Get-Content -LiteralPath $Parameters.MatrixPath -Raw | ConvertFrom-Json
+          $Archive = @($Matrix.archiveAssets | Where-Object {
+              $_.powerShellVersion -eq $Parameters.PowerShellVersion -and
+              $_.platform -eq $Parameters.Platform -and $_.architecture -eq $Parameters.Architecture
+          })
+          if ($Archive.Count -ne 1) { throw 'Expected one candidate archive.' }
           $Identity = ./tools/Install-DLLPickleTestPowerShell.ps1 @Parameters
+          $Identity | Add-Member -NotePropertyName CandidateSha256 -NotePropertyValue $CandidateHash
+          $Identity | Add-Member -NotePropertyName ArchiveSha256 -NotePropertyValue $Archive[0].sha256
           $Identity | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:RUNTIME_IDENTITY_PATH -Encoding utf8
 
       - name: Upload proposed runtime identity
@@ -151,27 +160,16 @@ jobs:
   finalize-patch-proposal:
     name: Finalize verified PowerShell patch proposal
     needs: [discover, candidate-runtime]
-    if: ${{ always() && needs.discover.outputs.has_patch == 'true' && needs.discover.outputs.policy_current == 'true' && needs.candidate-runtime.result == 'success' }}
+    if: ${{ success() && !cancelled() && needs.discover.outputs.has_patch == 'true' && needs.discover.outputs.policy_current == 'true' && needs.candidate-runtime.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
-      - name: Create GitHub App token for servicing publication
-        id: app-token
-        if: ${{ github.event_name == 'schedule' || inputs.publish }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.APP_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          token: ${{ (github.event_name == 'schedule' || inputs.publish) && steps.app-token.outputs.token || github.token }}
-          persist-credentials: ${{ github.event_name == 'schedule' || inputs.publish }}
+          persist-credentials: false
 
       - name: Download discovery evidence
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -184,7 +182,7 @@ jobs:
         with:
           pattern: powershell-update-runtime-*
           path: ./downloaded-runtime-identities
-          merge-multiple: true
+          merge-multiple: false
 
       - name: Finalize and validate the reviewable matrix proposal
         shell: pwsh
@@ -214,6 +212,61 @@ jobs:
           path: ./artifacts/lifecycle/proposal
           if-no-files-found: error
           retention-days: 30
+
+      - name: Record validation-only completion
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        shell: pwsh
+        run: |
+          @(
+              '### Validation-only servicing proposal'
+              ''
+              '- Runtime identities and the finalized proposal were uploaded as artifacts.'
+              '- No branch, pull request, issue, or comment was published.'
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+  publish-patch-proposal:
+    needs: [discover, finalize-patch-proposal]
+    if: ${{ success() && !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) && needs.finalize-patch-proposal.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Verify current main before creating publication credentials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
+          if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
+
+      - name: Create GitHub App token for servicing publication
+        id: app-token
+        if: ${{ github.event_name == 'schedule' || inputs.publish }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+
+      - name: Download discovery evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-support-discovery
+          path: ./downloaded-support-discovery
+
+      - name: Download verified patch proposal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: powershell-support-patch-proposal
+          path: ./artifacts/lifecycle/proposal
 
       - name: Publish one servicing-patch pull request per validated fingerprint
         if: ${{ github.event_name == 'schedule' || inputs.publish }}
@@ -247,7 +300,12 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c $BranchName
-          git add build/powershell-test-matrix.json docs/generated
+          git add -- build/powershell-test-matrix.json docs/generated/Support-Matrix.md docs/generated/Compatibility-Evidence.md
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to stage the verified proposal.' }
+          $Paths = @(git diff --cached --name-only)
+          if ($LASTEXITCODE -ne 0 -or @($Paths | Where-Object {
+              $_ -notin 'build/powershell-test-matrix.json', 'docs/generated/Support-Matrix.md', 'docs/generated/Compatibility-Evidence.md'
+          }).Count) { throw 'Unexpected proposal paths.' }
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) {
               Write-Host 'The validated proposal is already present in the checked-out branch; no pull request is needed.'
@@ -257,6 +315,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to commit the validated PowerShell servicing proposal.'
           }
+          $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
+          if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
           git push --set-upstream origin $BranchName
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to publish the validated PowerShell servicing branch.'
@@ -285,21 +345,10 @@ jobs:
               throw 'Failed to open the validated PowerShell servicing pull request.'
           }
 
-      - name: Record validation-only completion
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
-        shell: pwsh
-        run: |
-          @(
-              '### Validation-only servicing proposal'
-              ''
-              '- Runtime identities and the finalized proposal were uploaded as artifacts.'
-              '- No branch, pull request, issue, or comment was published.'
-          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
-
   support-contract-warning:
     name: Require review for new or retiring support lines
     needs: discover
-    if: ${{ needs.discover.outputs.support_review == 'true' && (github.event_name == 'schedule' || inputs.publish) }}
+    if: ${{ success() && !cancelled() && needs.discover.outputs.support_review == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -328,13 +377,16 @@ jobs:
               throw 'The support-contract report did not contain a stable SHA-256 publication fingerprint.'
           }
 
+          $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
+          if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
           $Title = 'PowerShell support-contract review required'
           $Body = @(
               'Automated lifecycle discovery found a support-contract decision that must not be applied without maintainer review.'
               ''
               'New GA lines:'
-              $(if (@($Report.NewLines).Count -eq 0) { '- None' } else { @($Report.NewLines | Sort-Object ReleaseLine | ForEach-Object { "- $($_.ReleaseLine): latest $($_.LatestVersion), lifecycle end $($_.LifecycleEndDate); CLR/TFM mapping and initial evidence pending" }) })
+              $(if (@($Report.NewLines).Count -eq 0) { '- None' } else { @($Report.NewLines | Sort-Object ReleaseLine | ForEach-Object { "- $($_.ReleaseLine): latest $($_.LatestVersion), lifecycle end $($_.LifecycleEndDate ?? 'unknown'); CLR/TFM mapping and initial evidence pending" }) })
               ''
+              "Source and policy findings: $($Report.Findings -join ', ')"
               'Retiring or expired declared lines:'
               $(if (@($Report.Lifecycle | Where-Object { ($_.Status -eq 'RetiringSoon' -and -not $_.RetirementDecisionRecorded) -or $_.Status -in @('Expired', 'HoldoverReviewDue') }).Count -eq 0) { '- None' } else { @($Report.Lifecycle | Where-Object { ($_.Status -eq 'RetiringSoon' -and -not $_.RetirementDecisionRecorded) -or $_.Status -in @('Expired', 'HoldoverReviewDue') } | Sort-Object ReleaseLine | ForEach-Object { "- $($_.ReleaseLine): $($_.Status), lifecycle end $($_.LifecycleEnd), $($_.DaysRemaining) day(s) remaining" }) })
               ''
@@ -391,9 +443,10 @@ jobs:
       - name: Enforce fail-closed lifecycle result
         shell: pwsh
         env:
+          DISCOVERY_RESULT: ${{ needs.discover.result }}
           LIFECYCLE_POLICY_CURRENT: ${{ needs.discover.outputs.policy_current }}
         run: |
-          if ($env:LIFECYCLE_POLICY_CURRENT -ne 'true') {
+          if ($env:DISCOVERY_RESULT -ne 'success' -or $env:LIFECYCLE_POLICY_CURRENT -ne 'true') {
               throw 'The declared runtime lifecycle policy is expired, stale, or otherwise not current. Discovery evidence and any support-contract finding were published before this gate failed.'
           }
           Write-Host 'The declared runtime lifecycle policy is current.'
