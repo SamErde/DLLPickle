@@ -18,6 +18,11 @@ Import-DPBaseProfile [[-ModuleName] <String[]>] [-Force] [-ShowLoaderExceptions]
 
 ## Description
 
+On unreleased `main`, [Import-DPLibrary](Import-DPLibrary.md) can throw before
+service imports (for example on an unknown runtime). If it returns failed
+rows instead, the base profile reports a failed `DependencyPreload` and still
+attempts service imports. Check the whole result before connecting.
+
 `Import-DPBaseProfile` runs `Import-DPLibrary`, then imports the Microsoft
 service modules used in the validated base profile:
 

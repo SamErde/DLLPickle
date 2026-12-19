@@ -180,12 +180,23 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
             RuntimeIdentityPath = $IdentityDirectory
             VerifiedAtUtc = '2026-08-08T12:34:56Z'
         }
+        $ChangedOnly = $Finalize.Clone()
+        $ChangedOnly.RuntimeIdentityPath = @(Get-ChildItem $IdentityDirectory -Filter '*7.5.10*json' | Select-Object -ExpandProperty FullName)
+        $ChangedOnly.RuntimeIdentityPath | Should -HaveCount 3
+        { & $script:MatrixUpdatePath @ChangedOnly } | Should -Throw '*every profile and lane*'
+        $FinalPath | Should -Not -Exist
         $Malformed = Join-Path $IdentityDirectory 'malformed.json'
         @{ PowerShellVersion = '7.5.10'; Platform = 'windows' } | ConvertTo-Json | Set-Content $Malformed
         { & $script:MatrixUpdatePath @Finalize } | Should -Throw '*malformed.json*DotNetVersion*Architecture*'
         Remove-Item -LiteralPath $Malformed
         $CellPath = (Get-ChildItem $IdentityDirectory -Filter '*7.4.18*json')[0].FullName
         $Cell = Get-Content $CellPath -Raw | ConvertFrom-Json
+        foreach ($Field in 'CandidateSha256','ArchiveSha256') {
+            $Bad = $Cell.PSObject.Copy()
+            $Bad.$Field = if ($Cell.$Field -eq ('0' * 64)) { '1' * 64 } else { '0' * 64 }
+            $Bad | ConvertTo-Json | Set-Content $CellPath
+            { & $script:MatrixUpdatePath @Finalize } | Should -Throw '*mismatched runtime identity*'
+        }
         foreach ($Field in 'CandidateSha256','ArchiveSha256','Provider','DotNetVersion','TargetFramework','Platform') {
             $Bad = $Cell.PSObject.Copy()
             $Bad.$Field = 'invalid'
@@ -524,7 +535,17 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
         . (Join-Path (Split-Path $script:DiscoveryPath) 'DLLPickle.PowerShellSupportReport.ps1')
         $Fixture = Get-SupportUpdateFixture -Root $TestDrive -ReleaseVersions @('7.2.1','7.4.17','7.7.0')
         Remove-Item -LiteralPath $Fixture.LifecyclePath
-        $Report = & $script:DiscoveryPath -TestMatrixPath $Fixture.MatrixPath -ReleaseDataPath $Fixture.ReleasePath -LifecycleDataPath $Fixture.LifecyclePath -OutputPath (Join-Path $TestDrive 'outage.json') -AsOfUtc '2026-08-08T00:00:00Z'
+        $Outage = @{
+            TestMatrixPath = $Fixture.MatrixPath
+            ReleaseDataPath = $Fixture.ReleasePath
+            LifecycleDataPath = $Fixture.LifecyclePath
+            OutputPath = Join-Path $TestDrive 'outage.json'
+            AsOfUtc = '2026-08-08T00:00:00Z'
+        }
+        { & $script:DiscoveryPath @Outage -RequireCurrent } | Should -Throw '*LifecycleSourceUnavailable*support-contract review required*'
+        $Report = Get-Content $Outage.OutputPath -Raw | ConvertFrom-Json
+        $Report.SupportContractReviewRequired | Should -BeTrue
+        $Report.Lifecycle | Where-Object Status -EQ 'Expired' | Should -BeNullOrEmpty
         $Report.Findings | Should -Contain 'LifecycleSourceUnavailable'
         $Report.NewLines | Should -BeNullOrEmpty
         $Report.Observations.Releases.ReleaseLine | Should -Contain '7.7'

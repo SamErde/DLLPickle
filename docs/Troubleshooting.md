@@ -20,29 +20,40 @@ credentials, VS Code, Azure Automation, or PSGallery module installation.
 
 ## Supported runtime (and Windows PowerShell 5.1)
 
-The automated fix — `Import-DPLibrary` and `Import-DPBaseProfile` — requires one
-of the exact PowerShell/.NET pairs in the
-[generated support matrix](generated/Support-Matrix.md). It relies on
-`AssemblyLoadContext`, which does not exist on .NET Framework 4.8, so it does not
-run on **Windows PowerShell 5.1**.
+Both Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later to import. Import exposes commands and may check for updates. To preload, run `Import-DPLibrary` before importing service modules. Check for failed rows even when the command returns normally.
 
-If you are on Windows PowerShell 5.1 and hitting the same conflict, you can still
-use DLLPickle's **inspection helpers** to solve it manually. Run them from a
-supported PowerShell session — they still inspect the current-user Windows PowerShell
-module roots from there — to find which installed module ships the newest
-identity DLL, then connect to that service *first* (the "first one wins"
-workaround). For example:
+First identify both the installed copies and the one actually in use. In a fresh session import the intended module, then inspect its location.
 
 ```powershell
-# Compare installed modules by the Microsoft.Identity.Client version they ship,
-
-# and see which copy would load first.
-
-Get-ModulesWithVersionSortedIdentityClient
-Get-ModuleImportCandidate
+Get-Module DLLPickle -ListAvailable | Select-Object Version, Path
+Get-Module DLLPickle | Select-Object Version, Path, ModuleBase
+$PSVersionTable.PSVersion
+[Environment]::Version
 ```
 
-See [Architecture.md](Architecture.md) §1.2 for the full platform-support contract.
+- Gallery 2.4.0 always uses `bin/net8.0`. Missing `net9.0` and `net10.0` directories are expected.
+- On unreleased `main`, preload requires an exact PowerShell minor and CLR major from the [development matrix](generated/Support-Matrix.md). Its lifecycle column is historical. See [Architecture](Architecture.md) §1.2 for release constraints.
+
+### Check module locations
+
+Run these commands from PowerShell Core with the named modules installed on `PSModulePath`. Candidates estimate what might import. Check actual loaded paths separately.
+
+```powershell
+Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
+Get-ModuleImportCandidate -Name 'Az.Accounts','ExchangeOnlineManagement'
+Get-Module -Name 'Az.Accounts','ExchangeOnlineManagement' | Select-Object Name, Version, Path
+```
+
+For a Windows PowerShell installation outside `PSModulePath`, supply an existing root directly. For example, on Windows check the current user's Documents folder.
+
+```powershell
+$root = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell/Modules'
+if (Test-Path -LiteralPath $root -PathType Container) {
+    Find-DLLInPSModulePath -Path $root -FileName Microsoft.Identity.Client.dll -ProductName '*'
+}
+```
+
+`Get-ModulesWithDependency` relies on PSResourceGet file-list metadata. `Test-DPLibraryConflict` checks loaded modules in the current session. Neither provides a complete disk inventory.
 
 ## Run the safe issue repro tests
 
@@ -50,7 +61,7 @@ The safe repro task prepares the built module output and runs integration tests
 while excluding tests tagged `LiveRepro`.
 
 ```powershell
-Invoke-Build -Task IssueReproTest -File .\build\DLLPickle.Build.ps1
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task IssueReproTest
 ```
 
 The tests write Pester output under `artifacts\testOutput`. Individual
@@ -63,7 +74,7 @@ variable is set to `1`.
 
 ```powershell
 $env:DLLPICKLE_RUN_LIVE_REPRO = '1'
-Invoke-Build -Task IssueReproTest -File .\build\DLLPickle.Build.ps1
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task IssueReproTest
 Remove-Item Env:\DLLPICKLE_RUN_LIVE_REPRO -ErrorAction SilentlyContinue
 ```
 
@@ -95,37 +106,23 @@ differences by name, version, and location.
 
 ### `Unsupported PowerShell runtime` or `CLR mismatch`
 
-DLLPickle does not use runtime roll-forward as support evidence. Confirm
-`$PSVersionTable.PSVersion`, `[Environment]::Version`, `$PSHOME`, and
-`[Environment]::ProcessPath` against the [generated support matrix](generated/Support-Matrix.md).
-An undeclared PowerShell line or a PowerShell/CLR pair that does not match the shipped
-policy is rejected before any bundled assembly loads. Install a declared stock
-PowerShell runtime or update DLLPickle after a new support-contract release; do not
-rename a shim or copy another TFM directory to bypass the check.
+On unreleased `main`, preload rejects undeclared lines (including 7.7) and CLR mismatches before loading the bundle. Check `$PSHOME` and `[Environment]::ProcessPath` alongside the versions above. Use a matching stock runtime within its support lifetime. Never copy or rename another framework directory to bypass this check.
 
-### `Binary directory not found for target framework '<tfm>'`
+### Missing binary directory
 
-`Import-DPLibrary` maps the running PowerShell minor and CLR major to `net8.0`,
-`net9.0`, or `net10.0`, then loads the bundled assemblies from that directory.
-It throws this error if the selected folder is missing:
-
-```text
-Binary directory not found for target framework '<tfm>' at: <path>\bin\<tfm>
-```
-
-This usually means the installed module is incomplete, or you are importing from a
-source tree that has not been built (the `bin/<tfm>` output is generated, not
-committed). Re-install the module from the PowerShell Gallery:
+If Gallery 2.4.0 is missing `bin/net8.0`, reinstall that exact version from a fresh session and verify the loaded path again. Reinstalling 2.4.0 cannot supply a multitarget build.
 
 ```powershell
-Install-PSResource -Name DLLPickle   # or: Install-Module DLLPickle -Scope CurrentUser
+Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser -Reinstall
 ```
 
-If you are working from a clone, build the module output first and import that:
+For a development checkout, `Binary directory not found for target framework` indicates a missing selected payload. Follow the [build prerequisites](https://github.com/SamErde/DLLPickle/blob/main/.github/CONTRIBUTING.md), then run from the repository root in a fresh session. Import the prepared output only after the build succeeds.
 
 ```powershell
-Invoke-Build -Task Build -File .\build\DLLPickle.Build.ps1
-Import-Module .\module\DLLPickle\DLLPickle.psd1
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task PrepareModuleOutput
+if ($LASTEXITCODE -eq 0) {
+    Import-Module ./module/DLLPickle/DLLPickle.psd1 -PassThru
+}
 ```
 
 ## Current issue-specific findings
@@ -175,11 +172,12 @@ in the default context splits the identity of `Azure.Core.TokenRequestContext`
 across the two load contexts, so Az's `InteractiveBrowserCredential` method
 signature no longer matches its caller.
 
-DLLPickle does not preload `Azure.Core` on any supported profile, so Az.Accounts
-resolves a single, consistent `Azure.Core` and `Connect-AzAccount` succeeds
-alongside the Graph/Exchange/Teams stack. If you still see this error, confirm
-no other module or profile script preloaded `Azure.Core` into the session, or
-add `Azure.Core.dll` to `Set-DPConfig -SkipLibraries` as a safeguard.
+Gallery 2.4.0 and the development build exclude `Azure.Core` from the
+preload bundle. This avoids that specific collision. Authentication can still
+fail if other modules load conflicting Azure SDK assemblies. Reproduce in
+`pwsh -NoProfile`, check import order and isolate Az authentication in a
+separate process if needed. `SkipLibraries` cannot control another module's
+assemblies or unload a resident copy.
 
 ### Issue #174: Az.Storage and ExchangeOnlineManagement OData
 

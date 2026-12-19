@@ -29,19 +29,23 @@ None.
 
 ## DESCRIPTION
 
-This function queries installed PowerShell resources to identify all modules that have a common dependency on a specific file.
+Requires PSResourceGet. Results depend on `Get-InstalledPSResource` and its `AdditionalMetadata.FileList` entries. Missing or incomplete metadata can omit modules. Use [Find-DLLInPSModulePath](Find-DLLInPSModulePath.md) to search files directly.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
-Get-ModulesWithDependency -FileName 'Microsoft.Identity.Client.dll' | Format-Table Name,Version,@{N='FileName';E={($_.DependencyPath.Split('\'))[-1]}},DependencyVersion
+```powershell
+Get-ModulesWithDependency -FileName 'Microsoft.Identity.Client.dll' | Format-Table Name,Version,DependencyPath,DependencyVersion
+```
 
-This will format the output to show the module name, version, file name, and dependency version in a table.
+This will format the output to show the module name, version, dependency path, and dependency version in a table.
 
 ### EXAMPLE 2
 
+```powershell
 Get-ModulesWithDependency -FileName 'Microsoft.Identity.Client.dll'
+```
 
 This will return an array of PSResourceInfo objects for modules with the specified dependency.
 

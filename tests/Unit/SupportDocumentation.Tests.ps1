@@ -11,6 +11,24 @@ Describe 'Generated support documentation' -Tag 'Unit' {
         { & $script:GeneratorPath -Check } | Should -Not -Throw
     }
 
+    It 'labels lifecycle values with the input date and distinguishes loader, CI and release decisions' {
+        $MatrixPath = Join-Path $script:ProjectRoot 'build/powershell-test-matrix.json'
+        $Matrix = Get-Content $MatrixPath -Raw | ConvertFrom-Json
+        $Matrix.lastVerifiedUtc = '2025-03-04T00:00:00Z'
+        $Fixture = Join-Path $TestDrive 'dated.json'
+        $Matrix | ConvertTo-Json -Depth 30 | Set-Content $Fixture
+        $null = & $script:GeneratorPath -TestMatrixPath $Fixture -OutputDirectory $TestDrive
+        $Text = Get-Content (Join-Path $TestDrive 'Support-Matrix.md') -Raw
+        $Text | Should -Match 'Lifecycle snapshot as of 2025-03-04'
+        $Text | Should -Match 'Support end \(Pacific\)'
+        $Text | Should -Match 'PowerShell minor and CLR major'
+        $Text | Should -Match 'CI pins.*minimum'
+        $Text | Should -Match 'Release eligibility requires fresh'
+        $Text | Should -Not -Match 'current support contract'
+        Add-Content (Join-Path $TestDrive 'Support-Matrix.md') 'drift'
+        { & $script:GeneratorPath -TestMatrixPath $Fixture -OutputDirectory $TestDrive -Check } | Should -Throw '*stale*'
+    }
+
     It 'renders repository-canonical CRLF endings on every host' {
         $OutputDirectory = Join-Path $TestDrive 'generated'
 

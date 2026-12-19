@@ -19,24 +19,24 @@ Avoid working directly on `main`.
 
 ### Prerequisites
 
-- PowerShell 7.4+ for development and validation
-- Required modules/tools installed by build prerequisites
+- Use a [declared PowerShell and CLR pair](../docs/generated/Support-Matrix.md), for example PowerShell 7.6 on .NET 10.
+- Install the exact [SDK](../global.json) and [build modules](../build/build-tool-versions.json) on your path and `PSModulePath` respectively.
 
 ### Common Tasks
 
-Run these via VS Code Tasks or directly with `Invoke-Build`.
+Run the pinned wrapper from the repository root. Clean resets generated outputs. Use a disposable checkout for builds that regenerate help under `docs/`.
 
 - `ValidateRequirements`: verify local environment requirements.
 - `TestLocal`: fast validation loop (`Clean`, `ImportModuleManifest`, `Analyze`, `Test`).
 - `Test`: run full unit test pass with coverage output.
-- `Build`: full validation and packaging workflow.
+- `.` (default on invocation without `-Task`): full validation and packaging. The individual `Build` task assumes prior setup and skips the full checks.
 - `BuildNoIntegration`: full build without integration tests.
 - `BuildCrossPlatform`: full build without help generation or integration tests.
 
 Example local loop:
 
 ```powershell
-Invoke-Build -Task TestLocal
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task TestLocal
 ```
 
 ### Code Quality Gates
@@ -48,10 +48,16 @@ The build enforces:
 - Pester tests.
 - Coverage threshold (currently 30%).
 
-Before opening a PR, run:
+Before opening a PR, follow the Windows build in a clean checkout.
 
 ```powershell
-Invoke-Build -Task Build
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1
+```
+
+On Linux or macOS, use the cross-platform task. It skips help and integration tests.
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task BuildCrossPlatform
 ```
 
 ## Documentation Contributions

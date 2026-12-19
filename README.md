@@ -17,26 +17,30 @@ A PowerShell module that helps you get un-stuck from dependency version conflict
 
 ### Prerequisites
 
-One of the declared PowerShell lines in the [generated support matrix](docs/generated/Support-Matrix.md) on Linux, macOS, or Windows. The current contract is PowerShell 7.4, 7.5, and 7.6, each with its matching .NET runtime bundle. The matrix distinguishes Microsoft lifecycle support from a bounded hosted-service compatibility holdover.
+Use PowerShell **Core 7.4 or later** to import the module. Import makes the commands available and may check for updates. Run `Import-DPLibrary` separately to preload dependencies.
+
+- [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. A newer host does not add another bundle.
+- Unreleased `main` selects 7.4 / .NET 8, 7.5 / .NET 9 or 7.6 / .NET 10. Preload rejects unknown lines (including 7.7) and CLR mismatches. See the [development matrix](docs/generated/Support-Matrix.md) and [dated lifecycle assessment](docs/Architecture.md) before selecting a runtime.
+- The proposed 3.0.0 transition still needs qualification and release approval.
 
 ### Installation
 
 ```powershell
-Install-Module DLLPickle -Scope CurrentUser
+Install-Module DLLPickle -RequiredVersion 2.4.0 -Scope CurrentUser
 ```
 
 Or, with **Microsoft.PowerShell.PSResourceGet**:
 
 ```powershell
-Install-PSResource -Name DLLPickle -Scope CurrentUser
+Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
 ### Using
 
-Import DLL Pickle and run `Import-DPLibrary` **before** connecting to other service modules — ideally as the first thing in your PowerShell profile, so it loads first in every session.
+Start a fresh session and preload **before importing service modules**. Check for failed result rows before connecting.
 
 ```powershell
-Import-DPLibrary
+Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop && Import-DPLibrary
 ```
 
 For diagnostic detail, add `-ShowLoaderExceptions -Verbose`.
@@ -53,21 +57,19 @@ For diagnostic detail, add `-ShowLoaderExceptions -Verbose`.
 **Inspection helpers:**
 
 - `Find-DLLInPSModulePath` — find DLLs across module paths, filtered by product metadata.
-- `Get-ModuleImportCandidate` — show which installed module version would import.
+- `Get-ModuleImportCandidate` — estimate which installed module version would import.
 - `Get-ModulesWithDependency` — list installed modules that package a given dependency.
 - `Get-ModulesWithVersionSortedIdentityClient` — compare modules by packaged `Microsoft.Identity.Client.dll` version.
 
-> The inspection helpers are **cross-edition**. `Import-DPLibrary` needs a supported PowerShell/.NET profile, but these helpers also scan the Windows PowerShell module roots — so a **Windows PowerShell 5.1** user can use a supported PowerShell session to find which module to load first and apply the "first one wins" fix manually.
+> From PowerShell Core, inspect Windows PowerShell installations outside `PSModulePath` with `Find-DLLInPSModulePath -Path` and an existing module root. `Get-ModulesWithDependency` relies on PSResourceGet file metadata. See [Troubleshooting](docs/Troubleshooting.md).
 
 Full syntax and examples: [docs index](docs/index.md) · [command reference](docs/DLLPickle.md).
 
 ## 🥒 How It Works
 
-Many PowerShell modules — Az, Exchange Online, Microsoft Graph, Teams, and more — bundle their own copy of the Microsoft Authentication Library (MSAL) and related DLLs. A single PowerShell session can only load **one** version of a given DLL, so when two modules ship different versions you hit *"an assembly with the same name is already loaded"* and authentication breaks.
+Many PowerShell modules — Az, Exchange Online, Microsoft Graph, Teams, and more — bundle their own copy of the Microsoft Authentication Library (MSAL) and related DLLs. A shared assembly load context can load only one version per simple assembly name, so when two modules ship different versions you hit *"an assembly with the same name is already loaded"* and authentication breaks.
 
-DLL Pickle preloads a current, compatible set of these assemblies **first**, so the "first one wins" rule works in your favor and the modules you load afterward reuse what's already there. Dependency updates are locked, tested across every supported PowerShell/OS profile, and released only after the compatibility gates pass.
-
-The loader selects `net8.0`, `net9.0`, or `net10.0` from the exact PowerShell minor and CLR major and fails closed on an unknown or mismatched pair.
+`Import-DPLibrary` loads bundled dependencies into the default context so later consumers can reuse them. Private contexts can use other versions. Keep ExchangeOnlineManagement and Az.Storage in separate PowerShell processes for the [OData conflict](docs/Troubleshooting.md).
 
 For the full explanation (and the real-world issues that motivated it), read the [Deep Dive](docs/Deep-Dive.md).
 
@@ -82,7 +84,7 @@ Compatibility, versioning, and dependency details live in [DEPENDENCIES.md](docs
 - Changelog and active work: [CHANGELOG.md](CHANGELOG.md)
 - Architecture blueprint and planned enhancements: [docs/Architecture.md](docs/Architecture.md)
 - Dependency, versioning, and supply-chain policy: [DEPENDENCIES.md](docs/DEPENDENCIES.md)
-- Generated Microsoft support contract: [Support Matrix](docs/generated/Support-Matrix.md)
+- Development profiles and lifecycle snapshot: [Support Matrix](docs/generated/Support-Matrix.md)
 - Generated upstream evidence and explicit gaps: [Compatibility Evidence](docs/generated/Compatibility-Evidence.md)
 - Contribution workflow: [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md)
 - Security vulnerability reporting: [SECURITY.md](SECURITY.md)
