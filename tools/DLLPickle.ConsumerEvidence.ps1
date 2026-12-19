@@ -187,12 +187,12 @@ function Assert-DLLPickleDirectShape {
 
 function Get-DLLPickleModuleDigest {
     <# .SYNOPSIS
-    Compares executable files, ignoring installer-specific metadata.
+    Compares executable and PowerShell import data files, ignoring installer-specific metadata.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Root)
     [string[]]$Files = foreach ($File in Get-ChildItem -LiteralPath $Root -Recurse -File) {
-        if ($File.Extension -in '.dll', '.psd1', '.ps1', '.psm1', '.json', '.so', '.dylib') {
+        if ($File.Extension -in '.dll', '.psd1', '.ps1', '.psm1', '.ps1xml', '.json', '.so', '.dylib') {
             $Relative = [IO.Path]::GetRelativePath($Root, $File.FullName).Replace('\', '/')
             "$Relative|$((Get-FileHash -LiteralPath $File.FullName).Hash)"
         }

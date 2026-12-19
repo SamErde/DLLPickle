@@ -110,8 +110,8 @@ function Get-DLLPickleGalleryDependency {
     Save-Module also stages both Exchange prerequisites. Keep them out of the six monitored rows.
     #>
     [ordered]@{
-        'PackageManagement/1.4.8.1' = 'dd17a42b89b9e0623b05d11c7d682245d23a7bc0b2ff1d4b11ab9e25c918e5b0'
-        'PowerShellGet/2.2.6' = '7ba4bb1b9f66aa76057e325e10730d212a089102932c242adcc0d35249bfbeeb'
+        'PackageManagement/1.4.8.1' = 'd35fe5c881bb30bd6b5e78e1e8b2e4ef147b18ac1b1306adbee0b055d02e77b5'
+        'PowerShellGet/2.2.6' = '48d6eb81e97136b650d8b9635691db8c6aaa0787f845740c4eafa1a73f70f417'
     }
 }
 
@@ -121,12 +121,12 @@ function Get-DLLPickleLiveInput {
     #>
     param([string]$Root)
     $Pins = [ordered]@{
-        'Microsoft.Graph.Authentication/2.42.0' = 'a12544a19699838685a6f3ae9480d1842591c2ac73752b82ed476ac582bdf593'
+        'Microsoft.Graph.Authentication/2.42.0' = 'df2d22791c54c03996478f9168593dd6d45d725af35695bcaa6bfc275bd47fb2'
         'ExchangeOnlineManagement/3.11.1' = '13559f7d29258bc1a11f420021829accec1b0e7035acde5b19a5658ddbb454fb'
-        'Az.Storage/9.8.0' = '3c99d8d2221519224911f4479c33e1ffce36f62567cbc4609c54625f65709a00'
-        'Az.Accounts/5.5.5' = 'f46c2ade5439dc95b1ad186b7185fd3ce6a0f968dae1f90c5a3d5041a45e879b'
-        'MicrosoftTeams/8.1.0' = '48811e3453c09900c43d261162e421240f184cf0ef16aac8d157201a30be4807'
-        'Az.Resources/10.2.3' = 'eb8dede3b1fad7a937a8d5015afbd6e8efe3aa798e3938bf944440e7d0fa9428'
+        'Az.Storage/9.8.0' = 'e2e50215cf478b58f97076be043c44b1858bf918a09bdee32df5fd4a99620a0a'
+        'Az.Accounts/5.5.5' = '3d80cafa255a436936d94cc148faf5c810882a052feff52d1ea75d5c9678f6b1'
+        'MicrosoftTeams/8.1.0' = '7127df4156811de129692ea5f5a4c36fd4369eeb4bbb942511472142b298d635'
+        'Az.Resources/10.2.3' = '242a47333b88912299944933614015d54596ac29f642960dfe736a753f2cc859'
     }
     $AllPins = $Pins + (Get-DLLPickleGalleryDependency)
     $Folders = @(Get-ChildItem -LiteralPath $Root -Directory -Force)

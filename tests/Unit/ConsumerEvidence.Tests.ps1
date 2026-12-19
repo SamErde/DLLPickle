@@ -236,6 +236,20 @@ Describe 'Blocked collection contract' -Tag Unit {
         { Assert-DLLPickleScan $Expected $null } | Should -Throw
     }
 
+    It 'binds imported format and type data to the module digest' {
+        $Root = (New-Item -ItemType Directory "$TestDrive/format").FullName
+        'module' | Set-Content "$Root/Module.psd1"
+        $Original = Get-DLLPickleModuleDigest $Root
+        'format' | Set-Content "$Root/Module.Format.ps1xml"
+        $Format = Get-DLLPickleModuleDigest $Root
+        $Format | Should -Not -BeExactly $Original
+        'changed' | Set-Content "$Root/Module.Format.ps1xml"
+        Get-DLLPickleModuleDigest $Root | Should -Not -BeExactly $Format
+        'format' | Set-Content "$Root/Module.Format.ps1xml"
+        'types' | Set-Content "$Root/Module.Types.ps1xml"
+        Get-DLLPickleModuleDigest $Root | Should -Not -BeExactly $Format
+    }
+
     It 'requires both exact Exchange prerequisites but keeps the live inventory at six' {
         $Root = Join-Path $TestDrive 'gallery'
         $Names = @('Microsoft.Graph.Authentication/2.42.0','ExchangeOnlineManagement/3.11.1','Az.Storage/9.8.0',
