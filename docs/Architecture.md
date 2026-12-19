@@ -13,7 +13,7 @@ This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powers
 
 | Tier | Functions | Runtime requirement | What it does |
 | --- | --- | --- | --- |
-| **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPBaseProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then loads it into the default ALC so later module loads reuse one coherent version. |
+| **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPBaseProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then attempts to preload eligible assemblies into the default ALC (§3). |
 | **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, `Get-ModulesWithDependency`, `Get-ModulesWithVersionSortedIdentityClient`, `Test-DPLibraryConflict` (plus `Get-DPConfig`/`Set-DPConfig`) | PowerShell Core. See [Troubleshooting](Troubleshooting.md) for examples. | Inspect files, resource metadata or session state and manage configuration independently of preload. |
 
 ### 1.2 Platform-support contract (decisions 1 & 2)
@@ -65,10 +65,10 @@ Every tracked assembly is classified into exactly one of:
 | Class | Meaning | What earns it |
 | --- | --- | --- |
 | **preload** | Bundled in DLLPickle; loaded early into the default ALC | Shared by ≥2 default-ALC consumers at diverging versions, **and** preloading one coherent version is observed to help without breaking a self-isolating module. |
-| **block** | Never preloaded on the policy scope; normally excluded from the bundle | A self-isolating module owns it in a private ALC and preloading it breaks a scenario, or the host already provides it. A platform-scoped runtime dependency may remain in the single universal artifact for other operating systems, but the loader must filter it on the blocked platform. |
+| **block** | Never preloaded on the policy scope; normally excluded from the bundle | Preloading conflicts with a consumer or duplicates a host-provided assembly. A platform-scoped runtime dependency may remain in the single universal artifact for other operating systems, but the loader must filter it on the blocked platform. |
 | **ignore** | No action | No cross-module divergence, not harmful. |
 
-**Static narrows, runtime decides.** ALC ownership (from the runtime probe) flags *candidates*; the with/without runtime differential makes the *call*. This distinction is load-bearing: `Microsoft.Identity.Client.Extensions.Msal` is owned by Az's private ALC (a block *candidate*), yet preloading the MSAL/IdentityModel stack is **proven safe and beneficial** (2.0.1 four-module connect), so it is `preload`. Only the Azure SDK stack is `block`.
+**Static narrows, runtime decides.** ALC ownership (from the runtime probe) flags *candidates*; the with/without runtime differential makes the *call*. This distinction is load-bearing: `Microsoft.Identity.Client.Extensions.Msal` is owned by Az's private ALC (a block *candidate*), yet preloading the MSAL/IdentityModel stack helped in the 2.0.1 four-module connect test, so it is `preload`. The Azure SDK stack illustrates blocking for private ownership.
 
 **Current classification (all three ALC-capable profiles):**
 
@@ -78,6 +78,8 @@ Every tracked assembly is classified into exactly one of:
 | `Azure.Core`, `Azure.Identity`, `Azure.Identity.Broker`, `System.ClientModel` | **block** | Az + Graph self-isolate these privately; preloading splits type identity (the `Connect-AzAccount` break). **ALC-capable runtimes only** — would flip to `preload` on net48 (see §2 caveat / §10). |
 | `Microsoft.OData.Core`, `Microsoft.OData.Edm`, `Microsoft.Spatial` | **block** (report-only) | #174 — preloading breaks Az.Storage. Any future change requires runtime re-adjudication in both import orders, not static package updates alone. |
 | `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.Extensions.Logging.Abstractions` | **block** | #193 — incidental `Microsoft.IdentityModel.Tokens` transitives, not host-provided. Preloading DLLPickle's own copies into the default ALC collided with the copies `Az.Resources` bundles (`assembly with same name is already loaded`). Excluded via `ExcludeAssets="runtime"` (shipped 2.0.2); `Microsoft.IdentityModel.Tokens` still loads without them. `Az.Resources` is now explicitly monitored so drift inventory sees that collision source directly. |
+| `System.Diagnostics.DiagnosticSource` | **block** | The hosts provide it. Exclude the 10.x runtime asset from all three payloads to avoid failures on older hosts. |
+| `System.Security.Cryptography.ProtectedData` | **block on Windows** | `universalArtifactRequired` keeps it in every TFM for Linux and macOS. Windows supplies its own copy. |
 
 ## 4. Component map (authoritative paths)
 
@@ -100,7 +102,7 @@ Every tracked assembly is classified into exactly one of:
 | Question | Authoritative source |
 | --- | --- |
 | Which assemblies are preloaded/blocked, and why? | `build/dependency-policy.json` (classification + evidence) |
-| What is actually bundled? | `src/DLLPickle.Build/DLLPickle.csproj` (+ `packages.lock.json`) — must match the policy's `preload` set |
+| What is actually bundled? | Inspect the built `bin/<tfm>` files and composition report against `src/DLLPickle.Build/DLLPickle.csproj`, `packages.lock.json` and §6 |
 | How does the loader behave? | `src/DLLPickle/Public/Import-DPLibrary.ps1` |
 | Which runtime/edition is supported? | §1.2 (platform-support contract) + `src/DLLPickle/DLLPickle.psd1` |
 | What are the current exact patches and lifecycle dates? | `build/powershell-test-matrix.json` + [generated support matrix](generated/Support-Matrix.md) |
@@ -114,10 +116,9 @@ Every tracked assembly is classified into exactly one of:
 
 ## 6. Invariants (and the gate that enforces each)
 
-- **No `block` assembly appears in any supported TFM payload.** → policy-driven `tests/Integration/DependencyPolicyRealization.Tests.ps1` plus scenario-specific guards in `tests/Integration/DLLPickle.IntegrationTest.Tests.ps1`.
-- **No preloaded assembly is loaded into two ALCs at once** in the four-module scenario. → integration ALC-split guard (runtime tier; maintainer-run with real modules).
-- **The bundled `preload` set equals `dependency-policy.json`'s `preload` entries.** → `tests/Integration/DependencyPolicyRealization.Tests.ps1`.
-- **Runtime-provided BCL assemblies are never preloaded.** `System.Security.Cryptography.ProtectedData` is provided by PowerShell only on Windows, but the published module is one cross-platform artifact assembled on Windows. It is therefore bundled for Linux/macOS, while `SupportedRuntimeProfiles.json` makes the Windows loader skip the bundled copy. See `build/dependency-policy.json` for the platform-specific block scope. → policy realization + exact-runtime integration coverage.
+- **Each TFM must contain the preload assemblies and required universal assets.** Exclude blocked assemblies unless policy requires them for the universal artifact. `tests/Integration/DependencyPolicyRealization.Tests.ps1` checks the current profile's top-level DLLs, including the universal exception and unexpected assemblies.
+- **No preloaded assembly is loaded into two ALCs at once** in the four-module scenario. Maintainers must inspect the real-module snapshots in both import orders. The profile gate checks for drift from accepted evidence. The synthetic #34 integration test checks one default-context copy each of `Microsoft.Identity.Client` and `Microsoft.IdentityModel.Abstractions`.
+- **Apply blocks within their platform scope.** `Import-DPLibrary` filters host-provided names from `SupportedRuntimeProfiles.json` before loading. The universal artifact includes `System.Security.Cryptography.ProtectedData.dll` in all three TFMs. It is eligible on Linux and macOS and filtered on Windows. `System.Diagnostics.DiagnosticSource.dll` stays out of all three. See §3 and the exact-runtime integration tests.
 - **Analysis tooling is correct.** → `tests/Unit/ConflictMatrix.Tests.ps1`, `tests/Unit/ConflictMatrixDrift.Tests.ps1`.
 - **Only the three declared TFM directories ship, and multi-pwsh never ships.** → `tools/Test-DLLPicklePackageArtifact.ps1` + `tests/Unit/ArtifactPolicy.Tests.ps1`.
 - **Material artifact growth requires review.** → `tools/New-DLLPickleArtifactSizeReport.ps1` against `build/artifact-size-baseline.json`. A captured baseline also fails strict validation until a maintainer sets `approvalStatus` to `accepted` with an approval timestamp; capture time is not approval.
@@ -131,7 +132,7 @@ Every tracked assembly is classified into exactly one of:
 - **Runtime adjudication — deterministic no-auth tier:** nine exact stock-host cells (three PowerShell/.NET/TFM profiles × Windows/Linux/macOS), strict per-module ALC snapshots, both relevant import orders, structured runtime identity, and fail-closed profile/platform baselines.
 - **Runtime adjudication — authenticated read-only tier:** maintainer-approved credentials only. The exact unexecuted commands and status are generated in [Compatibility-Evidence.md](generated/Compatibility-Evidence.md); they are release gates and are never inferred from deterministic results. See §8.1 for the two evidence routes.
 - **Release trigger:** A qualifying merged PR starts evaluation. See §8 for the release procedure.
-- **Dependency PRs (Dependabot):** the bumped *bundle* is validated by **Build Module** (locked restore, all TFMs, exact runtime matrix, composition, size, and issue-repro guards). The Upstream-Compatibility gate records profile-aware selected assets, hashes, ALCs, import orders, deterministic probes, and conflict fingerprints. A conditional TFM pin, policy/classification edit, or material size increase routes to maintainer review.
+- **Dependency PRs (Dependabot):** the bumped *bundle* is validated by **Build Module** (locked restore, all TFMs, exact runtime matrix, composition, size, and issue-repro guards). On relevant paths, Upstream Compatibility jobs collect profile-aware selected assets, hashes, ALCs, import orders, deterministic probes, and conflict fingerprints. Maintainers must review conditional TFM pins, policy/classification edits and material size increases.
 
 ## 8. Release & dependency-update contract
 
@@ -143,8 +144,8 @@ Require real-environment authenticated sign-off **before merging bundle changes*
 2. **Authenticate the candidate.** The gate checks out `main` and fixes the candidate SHA at checkout. If `Authenticated-Compatibility.yml` exists it requires a successful run for that SHA with exactly one unexpired `authenticated-compatibility-evidence` artifact. The release gate checks run and artifact metadata only. It blocks analysis if that match is missing. The protected workflow must validate the contents before upload. Only when the workflow file is absent can the [manual transition record](https://github.com/SamErde/DLLPickle/blob/main/build/authenticated-evidence/README.md) qualify. The manual validator checks the contents for maintainer acceptance, exact bundle fingerprint, all fixed read-only scenarios on the three pinned Windows profiles, zero writes, no credential material and a 14-day window from capture start. It permits only stable `3.0.0`.
 3. **Check release configuration and lifecycle.** Live `Get-DLLPicklePowerShellSupportUpdate.ps1 -RequireCurrent` precedes `Test-DLLPickleRuntimeProfilePolicy.ps1 -Mode Release` against the resulting report. New patches, expired lines or unresolved findings can stop the run before version selection. Inspect `artifacts/lifecycle/powershell-support-update.json` in `release-lifecycle-evidence` (upload attempted even on failure when available). Resolve findings and rerun with fresh evidence.
 4. **Select the version.** In `auto`, [Get-VersionBump.ps1](https://github.com/SamErde/DLLPickle/blob/main/.github/ci-scripts/Get-VersionBump.ps1) scans non-merge subjects since the highest matching version tag. The highest applicable bump wins across the range. A `docs:` subject alone contributes none. No qualifying change means no automatic release. An explicit dispatch bump overrides inference. The manual evidence version restriction applies either way.
-5. **Tag and build.** Push the annotated version tag on the selected SHA, then run Build Module, stamp the built manifest and revalidate the artifact. There is no version-bump commit to revert on `main`.
-6. **Publish.** Create the stable GitHub Release and upload its ZIP if the release is absent. The `psgallery` environment comes later. A successful lookup of an existing Gallery version skips publication. A lookup error can still lead to an upload attempt. Verify both destinations independently.
+5. **Tag and build.** The workflow attempts to tag the selected SHA with an annotated tag. Verify the remote peeled commit independently (§8.3). The next steps run Build Module, stamp the built manifest and revalidate the artifact. There is no version-bump commit to revert on `main`.
+6. **Publish.** Create the stable GitHub Release and upload its ZIP if the release is absent. The `psgallery` environment comes later. A version match from `Find-Module` skips publication. The query does not restrict the repository to PSGallery. A lookup error can still lead to an upload attempt. Verify both destinations independently.
 
 Automatic bump rules for step 4 follow. Minor and patch types also accept a parenthesized scope. The `major-release` marker can occur anywhere in a subject.
 
@@ -165,7 +166,7 @@ A "tracked dependency" is one of the NuGet packages bundled into the preload set
 
 A release that fails either half is not TFM-aligned and must not be merged on the automated path.
 
-**Patch or minor.** Dependabot automation can approve eligible version-only NuGet changes and register `gh pr merge --auto --squash` before required checks finish. Branch rules govern completion. Registration does not supply the sign-off in §9. Verify the file set, alignment and conflict impact and keep unauthorized changes from merging. `deps:` contributes a minor bump.
+**Patch or minor.** Dependabot automation can approve eligible NuGet changes (project edits must be version-only) and register `gh pr merge --auto --squash` before required checks finish. The condition excludes the reported major type and can match missing update-type metadata. Branch rules govern completion. Registration does not supply the sign-off in §9. Verify the file set, alignment and conflict impact and keep unauthorized changes from merging. `deps:` contributes a minor bump.
 
 **Major.** Review the draft, TFM graphs, assets, classification, assembly and size changes, conflict surface and scenario results before maintainer promotion. `breaking:` contributes a major bump. Both paths remain subject to §8.1.
 
@@ -197,7 +198,7 @@ Issue #239 was adjudicated on 2026-06-20 against Microsoft.Graph.Authentication 
 **Hard gates (non-negotiable):**
 
 - A design must be approved before implementation (see the spec/plan workflow under `docs/superpowers/`).
-- Changes to the **bundled set** are behavior-changing and require the auth-tier real-environment sign-off before merge (the 2.0.1 precedent). They are **not** auto-merged.
+- Changes to the **bundled set** are behavior-changing and require the auth-tier real-environment sign-off before merge (the 2.0.1 precedent). Maintainers must prevent auto-merge of bundled-set changes. The automation in §8.2 does not enforce this policy.
 - Commit/push only when the maintainer asks.
 - Never hand-edit `module/` (generated). Never weaken analyzer settings to silence a finding — fix the code or scope a justified suppression.
 - Do not mark a `docs/gaps/GAP-*.md` item `resolved` unless the implementation, tests or explicit test rationale, and documentation updates are complete and linked.
@@ -233,7 +234,7 @@ Detailed status for open and in-progress maintenance traps is tracked in the [ga
 | Gap | Status | Architecture note |
 | --- | --- | --- |
 | [GAP-002](gaps/GAP-002-az-resources-monitoring.md) | resolved | `Az.Resources` is now included in `monitoredModules`; policy tracking scope and dependency docs were updated with structural test coverage. |
-| [GAP-003](gaps/GAP-003-exo-teams-probe-commands.md) | in-progress | Deterministic and authenticated read-only EXO/Teams probe commands are implemented and structurally tested; exact-profile CI evidence remains unaccepted. |
+| [GAP-003](gaps/GAP-003-exo-teams-probe-commands.md) | in-progress | Nine accepted deterministic profile baselines include EXO/Teams evidence. They do not establish fresh candidate results or authenticated sign-off. |
 | [GAP-004](gaps/GAP-004-vscode-powershelleditorservices-host.md) | open | VS Code / PowerShellEditorServices host behavior is not yet modeled for issue #169. |
 | [GAP-005](gaps/GAP-005-odata-conflict-expectation-management.md) | resolved | OData/#174 expectation management is explicit in known-conflict data, docs, and policy tests; changes require runtime re-adjudication. |
 | [GAP-006](gaps/GAP-006-release-dispatch-process-trap.md) | resolved | The manual release dispatch runbook (§8.3) documents dispatch and partial-failure recovery; guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`. |
