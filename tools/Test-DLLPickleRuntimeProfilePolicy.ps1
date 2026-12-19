@@ -14,12 +14,13 @@
     Path to the non-shipped exact test matrix.
 
 .PARAMETER LifecycleEvidencePath
-    Optional current support-update discovery report. When supplied, the report
-    must describe a release-current support contract, and its generation time is
-    used instead of the committed matrix timestamp for evidence freshness.
+    Optional schema 2 report from live discovery. Both modes reject stale or
+    inconsistent observations. Scheduled mode allows clean servicing proposals.
+    Release mode also rejects outstanding servicing patches.
 
 .PARAMETER Mode
-    Release fails closed. Scheduled emits warnings before retirement and for stale evidence.
+    Without a live report, Scheduled warns when the committed matrix timestamp
+    is stale. Release rejects stale evidence. Both enforce retirement policy.
 
 .PARAMETER AsOfUtc
     UTC timestamp used for deterministic lifecycle evaluation.
@@ -60,6 +61,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DLLPickle.PowerShellSupportPolicy.ps1')
+
+. (Join-Path $PSScriptRoot 'DLLPickle.PowerShellSupportReport.ps1')
 
 foreach ($RequiredInput in @(
         [PSCustomObject]@{ Name = 'Runtime profile policy'; Path = $RuntimePolicyPath }
@@ -109,6 +112,7 @@ $LifecycleEvidence = if (-not [string]::IsNullOrWhiteSpace($LifecycleEvidencePat
 } else {
     $null
 }
+if ($LifecycleEvidencePath -and !$LifecycleEvidence) { throw 'Empty lifecycle report.' }
 if ($LifecycleEvidence) {
     $RequiredEvidenceProperties = @(
         'generatedAtUtc',
@@ -121,11 +125,11 @@ if ($LifecycleEvidence) {
         'supportContractReviewRequired'
     )
     $MissingEvidenceProperties = @($RequiredEvidenceProperties | Where-Object { $LifecycleEvidence.PSObject.Properties.Name -notcontains $_ })
-    if ($LifecycleEvidence.schemaVersion -ne 1 -or $MissingEvidenceProperties.Count -gt 0 -or [string]::IsNullOrWhiteSpace([string]$LifecycleEvidence.generatedAtUtc)) {
+    if ($LifecycleEvidence.schemaVersion -ne 2 -or $MissingEvidenceProperties.Count -gt 0 -or [string]::IsNullOrWhiteSpace([string]$LifecycleEvidence.generatedAtUtc)) {
         throw 'PowerShell support-update evidence has an unsupported schema or no generation timestamp.'
     }
     $LiveEvidenceViolations = [System.Collections.Generic.List[string]]::new()
-    if (@($LifecycleEvidence.patchUpdates).Count -gt 0) { $LiveEvidenceViolations.Add('newer servicing patches') }
+    if ($Mode -eq 'Release' -and @($LifecycleEvidence.patchUpdates).Count -gt 0) { $LiveEvidenceViolations.Add('newer servicing patches') }
     if (@($LifecycleEvidence.newLines).Count -gt 0) { $LiveEvidenceViolations.Add('new GA PowerShell lines') }
     if (@($LifecycleEvidence.lifecycleDateChanges).Count -gt 0) { $LiveEvidenceViolations.Add('lifecycle date changes') }
     if (@($LifecycleEvidence.lifecycleMissingLines).Count -gt 0) { $LiveEvidenceViolations.Add('declared lifecycle lines missing from live evidence') }
@@ -139,6 +143,7 @@ if ($LifecycleEvidence) {
     if ($LiveEvidenceViolations.Count -gt 0) {
         throw "PowerShell support-update evidence is not release-current: $($LiveEvidenceViolations -join '; ')."
     }
+    Assert-DLLPickleSupportReport -Report $LifecycleEvidence -TestMatrixPath $TestMatrixPath -AsOfUtc $AsOfUtc -AllowPatch:($Mode -eq 'Scheduled')
 }
 
 $VerifiedTimestamp = if ($LifecycleEvidence) { [string]$LifecycleEvidence.generatedAtUtc } else { [string]$TestMatrix.lastVerifiedUtc }

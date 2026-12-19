@@ -36,11 +36,13 @@ param (
     [ValidateNotNullOrEmpty()]
     [string[]]$RuntimeIdentityPath,
 
-    [Parameter(ParameterSetName = 'Finalize')]
+    [Parameter()]
     [datetime]$VerifiedAtUtc = [datetime]::UtcNow
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'DLLPickle.PowerShellSupportPolicy.ps1')
+. (Join-Path $PSScriptRoot 'DLLPickle.PowerShellSupportReport.ps1')
 $IsPreparation = $PrepareCandidate.IsPresent
 foreach ($Path in @($TestMatrixPath, $UpdateReportPath)) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -50,6 +52,7 @@ foreach ($Path in @($TestMatrixPath, $UpdateReportPath)) {
 
 $Matrix = Get-Content -LiteralPath $TestMatrixPath -Raw | ConvertFrom-Json -ErrorAction Stop
 $Report = Get-Content -LiteralPath $UpdateReportPath -Raw | ConvertFrom-Json -ErrorAction Stop
+Assert-DLLPickleSupportReport -Report $Report -TestMatrixPath $TestMatrixPath -AsOfUtc $VerifiedAtUtc -AllowPatch
 $PatchUpdates = @($Report.PatchUpdates)
 if ($PatchUpdates.Count -eq 0) {
     throw 'The support-update report contains no servicing patch proposal.'
@@ -75,15 +78,26 @@ if (-not $IsPreparation) {
         }
     )
     foreach ($IdentityFile in $IdentityFiles) {
-        $Identity = Get-Content -LiteralPath $IdentityFile.FullName -Raw | ConvertFrom-Json -ErrorAction Stop
-        $RequiredIdentityProperties = @('PowerShellVersion', 'DotNetVersion', 'Platform', 'Architecture')
+        $Identity = Get-Content -LiteralPath $IdentityFile.FullName -Raw | ConvertFrom-Json -NoEnumerate -ErrorAction Stop
+        $RequiredIdentityProperties = @('PowerShellVersion', 'DotNetVersion', 'Platform', 'Architecture', 'DotNetMajor', 'TargetFramework', 'Provider', 'ArchiveSha256', 'CandidateSha256')
         $MissingIdentityProperties = @($RequiredIdentityProperties | Where-Object {
                 $Identity.PSObject.Properties.Name -notcontains $_ -or
                 [string]::IsNullOrWhiteSpace([string]$Identity.$_)
             })
         if ($MissingIdentityProperties.Count -gt 0) {
-            Write-Warning "Runtime identity file '$($IdentityFile.FullName)' is missing required value(s): $($MissingIdentityProperties -join ', '); the file will not be used."
-            continue
+            throw "Runtime identity file '$($IdentityFile.FullName)' is missing required value(s): $($MissingIdentityProperties -join ', ')."
+        }
+        if ($Identity -isnot [pscustomobject] -or $Identity -is [array] -or
+            ($Identity.DotNetMajor -isnot [long] -and $Identity.DotNetMajor -isnot [int])) {
+            throw 'Expected one runtime identity with an integer CLR major per file.'
+        }
+        foreach ($Field in $RequiredIdentityProperties) {
+            if ($Field -ne 'DotNetMajor' -and $Identity.$Field -isnot [string]) {
+                throw "Expected a scalar string for runtime identity field $Field."
+            }
+        }
+        if ($Identity.CandidateSha256 -notmatch '^[a-f0-9]{64}$' -or $Identity.ArchiveSha256 -notmatch '^[a-f0-9]{64}$') {
+            throw 'Malformed runtime identity SHA-256 digest.'
         }
         $IdentityRecords += $Identity
     }
@@ -123,51 +137,55 @@ foreach ($PatchUpdate in $PatchUpdates) {
         $ExistingArchive[0].downloadUrl = [string]$CandidateArchive[0].DownloadUrl
     }
 
-    $DotNetRuntimeVersion = if ($IsPreparation) { $null } else { [string]$MatrixProfile[0].dotnetRuntimeVersion }
-    if (-not $IsPreparation) {
-        $CandidateIdentities = @($IdentityRecords | Where-Object { [string]$_.PowerShellVersion -eq $CandidateVersion })
-        if ($CandidateIdentities.Count -ne @($Matrix.lanes).Count) {
-            throw "PowerShell $CandidateVersion requires $(@($Matrix.lanes).Count) runtime identities; found $($CandidateIdentities.Count)."
-        }
-        foreach ($Lane in @($Matrix.lanes)) {
-            $LaneIdentity = @($CandidateIdentities | Where-Object {
-                    [string]$_.Platform -eq [string]$Lane.platform -and
-                    [string]$_.Architecture -eq [string]$Lane.architecture
-                })
-            if ($LaneIdentity.Count -ne 1) {
-                throw "PowerShell $CandidateVersion requires one runtime identity for $($Lane.platform)/$($Lane.architecture)."
-            }
-            if ([version]$LaneIdentity[0].PowerShellVersion -ne [version]$CandidateVersion) {
-                throw "A candidate runtime identity does not report the exact PowerShell patch $CandidateVersion."
-            }
-            if ([version]$LaneIdentity[0].DotNetVersion -lt [version]'1.0') {
-                throw "PowerShell $CandidateVersion reported an invalid .NET runtime identity."
-            }
-        }
-        $DotNetVersions = @($CandidateIdentities.DotNetVersion | ForEach-Object { ([version]$_).ToString() } | Sort-Object -Unique)
-        if ($DotNetVersions.Count -ne 1) {
-            throw "PowerShell $CandidateVersion archives disagree on the bundled .NET runtime: $($DotNetVersions -join ', ')."
-        }
-        $DotNetRuntimeVersion = [string]$DotNetVersions[0]
-        if (([version]$DotNetRuntimeVersion).Major -ne [int]$MatrixProfile[0].dotnetMajor) {
-            throw "PowerShell $CandidateVersion reports .NET $DotNetRuntimeVersion, outside declared CLR major $($MatrixProfile[0].dotnetMajor)."
-        }
-    }
-
     $MatrixProfile[0].powerShellVersion = $CandidateVersion
-    $MatrixProfile[0].dotnetRuntimeVersion = $DotNetRuntimeVersion
+    $MatrixProfile[0].dotnetRuntimeVersion = $null
     $UpdatedLines.Add([PSCustomObject]@{
             ReleaseLine = [string]$PatchUpdate.ReleaseLine
             CurrentVersion = $CurrentVersion
             CandidateVersion = $CandidateVersion
-            DotNetRuntimeVersion = if ($IsPreparation) { 'pending-runtime-identity' } else { $DotNetRuntimeVersion }
-            RuntimeIdentityStatus = if ($IsPreparation) { 'pending-all-lanes' } else { 'verified-all-lanes' }
+            DotNetRuntimeVersion = 'pending-runtime-identity'
+            RuntimeIdentityStatus = 'pending-all-lanes'
         })
 }
 
-if ($IsPreparation) {
-    $Matrix | Add-Member -NotePropertyName candidateValidationPending -NotePropertyValue $true -Force
-} else {
+$Matrix | Add-Member -NotePropertyName candidateValidationPending -NotePropertyValue $true
+# Hash exactly the bytes written at preparation, regardless of the host's newline.
+$CandidateJson = ($Matrix | ConvertTo-Json -Depth 30).ReplaceLineEndings([string][char]10) + [char]10
+$CandidateBytes = [Text.Encoding]::UTF8.GetBytes($CandidateJson)
+if (!$IsPreparation) {
+    $CandidateHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($CandidateBytes))
+    if ($IdentityRecords.Count -ne ($Matrix.profiles.Count * $Matrix.lanes.Count)) {
+        throw 'Finalization requires exactly one runtime identity for every profile and lane.'
+    }
+    foreach ($RuntimeProfile in $Matrix.profiles) {
+        $Version = $RuntimeProfile.powerShellVersion
+        $RuntimeVersions = foreach ($Lane in $Matrix.lanes) {
+            $Rows = @($IdentityRecords | Where-Object {
+                    $_.PowerShellVersion -eq $Version -and $_.Platform -eq $Lane.platform -and $_.Architecture -eq $Lane.architecture
+                })
+            $Archive = @($Matrix.archiveAssets | Where-Object {
+                    $_.powerShellVersion -eq $Version -and $_.platform -eq $Lane.platform -and $_.architecture -eq $Lane.architecture
+                })
+            $Row = $Rows[0]
+            if ($Rows.Count -ne 1 -or $Archive.Count -ne 1 -or $Row.Provider -ne 'DirectArchive' -or
+                $Row.CandidateSha256 -ne $CandidateHash -or $Row.ArchiveSha256 -ne $Archive[0].sha256 -or
+                $Row.TargetFramework -ne $RuntimeProfile.targetFramework -or $Row.DotNetMajor -ne $RuntimeProfile.dotnetMajor -or
+                $Row.DotNetVersion -notmatch '^\d+\.\d+\.\d+$' -or ([version]$Row.DotNetVersion).Major -ne $RuntimeProfile.dotnetMajor -or
+                ($RuntimeProfile.dotnetRuntimeVersion -and $Row.DotNetVersion -ne $RuntimeProfile.dotnetRuntimeVersion)) {
+                throw "Missing, duplicate or mismatched runtime identity for $Version on $($Lane.platform)/$($Lane.architecture)."
+            }
+            $Row.DotNetVersion
+        }
+        if (@($RuntimeVersions | Sort-Object -Unique).Count -ne 1) {
+            throw "PowerShell $Version archives disagree on the bundled .NET runtime."
+        }
+        $Update = $UpdatedLines | Where-Object CandidateVersion -EQ $Version
+        if ($Update) {
+            $RuntimeProfile.dotnetRuntimeVersion = $RuntimeVersions[0]
+            $Update.DotNetRuntimeVersion = $RuntimeVersions[0]
+            $Update.RuntimeIdentityStatus = 'verified-all-lanes'
+        }
+    }
     $VerifiedTimestamp = $VerifiedAtUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
     $Matrix | Add-Member -NotePropertyName lastVerifiedUtc -NotePropertyValue $VerifiedTimestamp -Force
     if ($Matrix.PSObject.Properties.Name -contains 'candidateValidationPending') {
@@ -179,7 +197,11 @@ $OutputDirectory = Split-Path -Path $OutputPath -Parent
 if ($OutputDirectory -and -not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) {
     $null = New-Item -Path $OutputDirectory -ItemType Directory -Force
 }
-$Matrix | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+if ($IsPreparation) {
+    [IO.File]::WriteAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath), $CandidateBytes)
+} else {
+    $Matrix | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+}
 
 [PSCustomObject]@{
     Mode = if ($IsPreparation) { 'CandidatePreparation' } else { 'VerifiedProposal' }
