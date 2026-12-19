@@ -1,5 +1,5 @@
 # Keep the SDK image aligned with global.json; setup.ps1 checks the exact version.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.302-noble@sha256:72dd743782f2ae7e5476fd64f6a460045e3998dc862218b80e6944cba79a01b0
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
