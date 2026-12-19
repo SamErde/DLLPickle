@@ -389,6 +389,14 @@ jobs:
           & $env:DLLPICKLE_TEST_PWSH -NoLogo -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task Test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Upload exact-runtime unit results before cleanup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-${{ matrix.powerShellVersion }}-${{ matrix.platform }}-${{ matrix.architecture }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/testOutput/PesterTests.xml
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build, package, and run integration regressions in a fresh exact-runtime process
         shell: pwsh
         run: |
