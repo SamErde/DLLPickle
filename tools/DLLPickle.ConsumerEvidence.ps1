@@ -211,6 +211,75 @@ function Assert-DLLPickleTransportTime {
     }
 }
 
+function Read-DLLPickleSnapshotText {
+    <# .SYNOPSIS
+    Read once from the original regular file, never from a path the child may have replaced.
+    #>
+    param([IO.Stream]$Stream, [int]$Limit)
+    $Length = $Stream.Length
+    if ($Length -lt 1 -or $Length -gt $Limit) { throw 'Missing or oversized inventory file.' }
+    $Bytes = [byte[]]::new($Length)
+    $Stream.Position = 0
+    $Stream.ReadExactly($Bytes, 0, $Bytes.Length)
+    if ($Stream.Length -ne $Length) { throw 'Inventory file changed during read.' }
+    [Text.UTF8Encoding]::new($false, $true).GetString($Bytes)
+}
+
+function Read-DLLPickleSnapshotProgress {
+    <# .SYNOPSIS
+    Decode only a fresh, ordered prefix. This is a diagnostic hint, never trusted evidence.
+    #>
+    param([IO.Stream]$Stream, [string]$Token, [string]$Sequence)
+    $Text = Read-DLLPickleSnapshotText -Stream $Stream -Limit 96
+    if ($Text -cnotmatch '\A([0-9a-f]{32})\|(7\.[0-9]{1,2}\.[0-9]{1,3})\|(net[0-9]{1,2}\.0)\|([A-Z]+)\z' -or
+        $Matches[1] -cne $Token -or !$Sequence.StartsWith($Matches[4], [StringComparison]::Ordinal)) {
+        throw 'Invalid inventory progress.'
+    }
+    $Phases = @{
+        S = 'startup'; T = 'setup'; P = 'preload'; I = 'import'; V = 'invoke'; H = 'helper'
+        M = 'sw-vers'; E = 'enumerate'; J = 'serialize'; W = 'write'; F = 'written'
+    }
+    [pscustomobject]@{
+        Phase = $Phases[[string]$Matches[4][-1]]
+        PowerShell = $Matches[2]
+        Framework = $Matches[3]
+        Complete = $Matches[4] -ceq $Sequence
+    }
+}
+
+function Read-DLLPickleSnapshotResult {
+    <# .SYNOPSIS
+    Buffer the complete parse under the original launch deadline before releasing any rows.
+    #>
+    param([IO.Stream]$Stream, [Diagnostics.Stopwatch]$Timer, [int]$Budget)
+    $Document = $null
+    try {
+        if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Expired.' }
+        $Text = Read-DLLPickleSnapshotText -Stream $Stream -Limit 4MB
+        $Document = [Text.Json.JsonDocument]::Parse($Text, [Text.Json.JsonDocumentOptions]@{ MaxDepth = 3 })
+        # Inventory rows are flat except for single-module lists. Bound expansion before conversion.
+        if ($Document.RootElement.ValueKind -ne 'Array' -or $Document.RootElement.GetArrayLength() -gt 1024) { throw 'Invalid array.' }
+        foreach ($Row in $Document.RootElement.EnumerateArray()) {
+            if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Expired.' }
+            if ($Row.ValueKind -ne 'Object') { throw 'Invalid row.' }
+            $Seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($Field in $Row.EnumerateObject()) {
+                if (!$Seen.Add($Field.Name) -or $Seen.Count -gt 32 -or $Field.Value.ValueKind -eq 'Object') { throw 'Invalid field.' }
+                if ($Field.Value.ValueKind -eq 'Array' -and ($Field.Name -cnotin 'ModuleSet','ImportOrder','ImportedModulePaths' -or
+                    $Field.Value.GetArrayLength() -ne 1 -or $Field.Value[0].ValueKind -ne 'String')) { throw 'Invalid list.' }
+            }
+            if (!$Seen.Contains('Name')) { throw 'Missing name.' }
+        }
+        if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Expired.' }
+        $Rows = @($Text | Microsoft.PowerShell.Utility\ConvertFrom-Json -Depth 3 -ErrorAction Stop)
+    } catch { throw 'Invalid inventory result.' }
+    finally {
+        if ($Document) { $Document.Dispose() }
+        if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Timed out reading inventory result.' }
+    }
+    $Rows
+}
+
 function Invoke-DLLPickleConsumerChild {
     <# .SYNOPSIS
     Runs a time-limited worker without inheriting credentials or module search paths.
@@ -226,7 +295,7 @@ function Invoke-DLLPickleConsumerChild {
     $InputFile = Join-Path $Work 'request.json'
     $OutputFile = Join-Path $Work 'result.json'
     if ([IO.File]::Exists($OutputFile)) { throw 'Stale output.' }
-    $Request | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $InputFile
+    if (!$Request.SnapshotArguments) { $Request | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $InputFile }
     $Start = [Diagnostics.ProcessStartInfo]::new($Executable)
     $Start.WorkingDirectory = $Work
     $Start.UseShellExecute = $false
@@ -258,35 +327,119 @@ function Invoke-DLLPickleConsumerChild {
     foreach ($Argument in $Arguments) {
         $Start.ArgumentList.Add($Argument)
     }
-    $Child = [Diagnostics.Process]::Start($Start)
+    $Snapshot = [bool]$Request.SnapshotArguments
+    $Budget = $TimeoutSeconds * 1000
+    $Child = $Progress = $ResultStream = $Marker = $null
+    $ParentPhase = 'launch'
+    $Failure = 'launch'
+    if ($Snapshot) {
+        $Modules = 'ExchangeOnlineManagement','Microsoft.Graph.Authentication','MicrosoftTeams','Az.Accounts','Az.Storage','Az.Resources'
+        $Name = if ([Array]::IndexOf($Modules, $Request.SnapshotModule) -ge 0) { $Request.SnapshotModule } else { 'unknown' }
+        $ExpectedPS = if ($Request.ExpectedPS -is [string] -and $Request.ExpectedPS -cmatch '\A7\.[0-9]{1,2}\.[0-9]{1,3}\z') { $Request.ExpectedPS } else { 'unknown' }
+        $ExpectedTFM = if ($Request.ExpectedTFM -is [string] -and $Request.ExpectedTFM -cmatch '\Anet[0-9]{1,2}\.0\z') { $Request.ExpectedTFM } else { 'unknown' }
+        $Sequence = 'ST'
+        if ($Request.HasPreload) { $Sequence += 'P' }
+        $Sequence += 'I'
+        if ($Request.HasProbe) { $Sequence += 'V' }
+        $Sequence += if ($IsMacOS) { 'HMEJWF' } else { 'HEJWF' }
+        $Token = [guid]::NewGuid().ToString('N')
+        $Start.ArgumentList.Add('-InventoryToken')
+        $Start.ArgumentList.Add($Token)
+        Microsoft.PowerShell.Utility\Write-Host "Inventory module=$Name parent=launch"
+    }
     try {
+        if ($Snapshot) {
+            $Progress = [IO.File]::Open("$OutputFile.phase", 'CreateNew', 'ReadWrite', 'ReadWrite')
+            $ResultStream = [IO.File]::Open($OutputFile, 'CreateNew', 'ReadWrite', 'ReadWrite')
+        }
+        $Child = [Diagnostics.Process]::Start($Start)
+        $ParentPhase = 'wait-exit'
+        $Failure = 'transport'
         $Stdout = $Child.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
         $Stderr = $Child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-        $Budget = $TimeoutSeconds * 1000
-        if (!$Child.WaitForExit([Math]::Max(0, [int]($Budget - $Timer.ElapsedMilliseconds))) -or
+        $Exited = $Child.WaitForExit([Math]::Max(0, [int]($Budget - $Timer.ElapsedMilliseconds)))
+        if ($Exited) { $ParentPhase = 'drain' }
+        if (!$Exited -or
             ![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($Stdout, $Stderr), [Math]::Max(0, [int]($Budget - $Timer.ElapsedMilliseconds))) -or
             $Timer.ElapsedMilliseconds -ge $Budget) {
+            $Failure = 'timeout-containment'
             if ($Child.HasExited) { throw 'Timed out with uncertain descendant or stream containment.' }
             try {
                 $Child.Kill($true)
                 if (!$Child.WaitForExit(1000)) { throw 'Still running.' }
             } catch { throw 'Timed out with uncertain descendant or stream containment.' }
+            $Failure = 'timeout'
             throw "Timed out after $TimeoutSeconds seconds."
         }
-        if ($Request.SnapshotArguments -and $Child.ExitCode -eq 81) { throw 'PowerShell version mismatch.' }
-        if ($Request.SnapshotArguments -and $Child.ExitCode -eq 82) { throw 'Target framework mismatch.' }
-        if ($Child.ExitCode -ne 0) { throw "Worker failed (exit $($Child.ExitCode))." }
-        $File = Get-Item -LiteralPath $OutputFile -ErrorAction Stop
-        if ($File.Length -gt 4MB -or $File.LinkType) { throw 'Oversized or unsafe consumer evidence.' }
-        if ($Request.SnapshotArguments) { return }
-        $Receipt = Read-DLLPickleReceipt $OutputFile
-        $Elapsed = $Timer.ElapsedMilliseconds
-        if ($Elapsed -ge $Budget) { throw 'Timed out reading worker receipt.' }
-        Assert-DLLPickleTransportTime $Elapsed
-        if ($Request.Nonce) { $Request.TransportMilliseconds = $Elapsed }
-        $Receipt
+        if ($Snapshot) {
+            $ParentPhase = 'exit'
+            $Failure = 'exit'
+            if ($Child.ExitCode -eq 81) { $Failure = 'host-mismatch'; throw 'PowerShell version mismatch.' }
+            if ($Child.ExitCode -eq 82) { $Failure = 'tfm-mismatch'; throw 'Target framework mismatch.' }
+            if ($Child.ExitCode -ne 0) { throw "Worker failed (exit $($Child.ExitCode))." }
+            $ParentPhase = 'parse'
+            $Failure = 'invalid-progress'
+            $Marker = Read-DLLPickleSnapshotProgress -Stream $Progress -Token $Token -Sequence $Sequence
+            if (!$Marker.Complete -or ($ExpectedPS -ne 'unknown' -and $Marker.PowerShell -cne $ExpectedPS) -or
+                ($ExpectedTFM -ne 'unknown' -and $Marker.Framework -cne $ExpectedTFM)) { throw 'Invalid inventory progress.' }
+            $Failure = 'invalid-result'
+            $Rows = @(Read-DLLPickleSnapshotResult -Stream $ResultStream -Timer $Timer -Budget $Budget)
+            if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Timed out reading inventory result.' }
+            $ParentPhase = 'complete'
+            $Failure = 'none'
+        } else {
+            if ($Child.ExitCode -ne 0) { throw "Worker failed (exit $($Child.ExitCode))." }
+            $File = Get-Item -LiteralPath $OutputFile -ErrorAction Stop
+            if ($File.Length -gt 4MB -or $File.LinkType) { throw 'Oversized or unsafe consumer evidence.' }
+            $Receipt = Read-DLLPickleReceipt $OutputFile
+            $Elapsed = $Timer.ElapsedMilliseconds
+            if ($Elapsed -ge $Budget) { throw 'Timed out reading worker receipt.' }
+            Assert-DLLPickleTransportTime $Elapsed
+            if ($Request.Nonce) { $Request.TransportMilliseconds = $Elapsed }
+            $Receipt
+        }
+    } catch {
+        if (!$Snapshot) { throw }
+        if ($ParentPhase -eq 'parse' -and $Timer.ElapsedMilliseconds -ge $Budget) {
+            $Failure = 'timeout'
+            throw 'Timed out reading inventory result.'
+        }
+        if ($Failure -in 'launch','transport','invalid-progress','invalid-result') {
+            throw "Inventory snapshot failed ($Failure)."
+        }
+        throw
     } finally {
-        $Child.Dispose()
+        if ($Snapshot) {
+            $ExitStatus = 'unknown'
+            try { if ($Child -and $Child.HasExited) { $ExitStatus = $Child.ExitCode } } catch { $ExitStatus = 'unknown' }
+            $ChildPhase = $ObservedPS = $ObservedTFM = 'unknown'
+            try {
+                if (!$Marker -and $Progress) {
+                    $Marker = Read-DLLPickleSnapshotProgress -Stream $Progress -Token $Token -Sequence $Sequence
+                }
+                if ($Marker) {
+                    $ChildPhase = $Marker.Phase
+                    $ObservedPS = $Marker.PowerShell
+                    $ObservedTFM = $Marker.Framework
+                }
+            } catch { $ChildPhase = 'unavailable' }
+            foreach ($Resource in $Progress, $ResultStream, $Child) {
+                try { if ($Resource) { $Resource.Dispose() } }
+                catch { if ($Failure -eq 'none') { $Failure = 'cleanup' } }
+            }
+            if ($Failure -eq 'none' -and $Timer.ElapsedMilliseconds -ge $Budget) { $Failure = 'timeout' }
+            $Line = "Inventory module=$Name parent=$ParentPhase child=$ChildPhase failure=$Failure " +
+                "expectedPS=$ExpectedPS observedPS=$ObservedPS expectedTFM=$ExpectedTFM observedTFM=$ObservedTFM " +
+                "elapsedMs=$($Timer.ElapsedMilliseconds) exit=$ExitStatus"
+            try { Microsoft.PowerShell.Utility\Write-Host $Line }
+            catch { if ($Failure -eq 'none') { throw 'Inventory reporting failed.' } }
+            if ($Failure -eq 'cleanup') { throw 'Inventory cleanup failed.' }
+            if ($Failure -eq 'timeout' -and $ParentPhase -eq 'complete') { throw 'Timed out completing inventory.' }
+        } elseif ($Child) { $Child.Dispose() }
+    }
+    if ($Snapshot) {
+        if ($Timer.ElapsedMilliseconds -ge $Budget) { throw 'Timed out completing inventory.' }
+        $Rows
     }
 }
 

@@ -105,7 +105,15 @@ if ($Collection) {
     })
 }
 $ChildScript = @'
-param($ModuleNames, $ModuleManifestPathsEncoded, $IsolatedModulePath, $PreloadManifest, $ProbeCommand, $HelperScript, $PolicyPath, $ResultPath, $ExpectedPowerShellVersion, $ExpectedTargetFramework, [switch]$StrictMode, [switch]$CollectionSnapshot)
+param($ModuleNames, $ModuleManifestPathsEncoded, $IsolatedModulePath, $PreloadManifest, $ProbeCommand, $HelperScript, $PolicyPath, $ResultPath, $ExpectedPowerShellVersion, $ExpectedTargetFramework, [switch]$StrictMode, [switch]$CollectionSnapshot, [string]$InventoryToken)
+if ($CollectionSnapshot) {
+    # The parent holds both files open. Flush each fixed boundary so a kill preserves the prefix.
+    $InventoryProgress = [IO.File]::Open("$ResultPath.phase", 'Open', 'Write', 'ReadWrite')
+    $Header = "$InventoryToken|$($PSVersionTable.PSVersion)|net$([Environment]::Version.Major).0|S"
+    $InventoryProgress.Write([Text.Encoding]::UTF8.GetBytes($Header))
+    $InventoryProgress.Flush()
+}
+if ($CollectionSnapshot) { $InventoryProgress.WriteByte([byte][char]'T'); $InventoryProgress.Flush() }
 $ModuleNames = $ModuleNames -split ','
 $ModuleManifestPaths = if ($ModuleManifestPathsEncoded) {
     $ManifestJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($ModuleManifestPathsEncoded))
@@ -126,6 +134,7 @@ if ($ExpectedTargetFramework -and $ActualTargetFramework -ne $ExpectedTargetFram
     throw "Target framework mismatch. Expected $ExpectedTargetFramework but detected $ActualTargetFramework."
 }
 if ($PreloadManifest) {
+    if ($CollectionSnapshot) { $InventoryProgress.WriteByte([byte][char]'P'); $InventoryProgress.Flush() }
     if ($StrictMode) {
         Import-Module $PreloadManifest -Force -ErrorAction Stop
         $ImportResults = @(Import-DPLibrary -SuppressLogo -ErrorAction Stop)
@@ -142,6 +151,7 @@ $ImportedModulePaths = @()
 for ($ModuleIndex = 0; $ModuleIndex -lt $ModuleNames.Count; $ModuleIndex++) {
     $Name = $ModuleNames[$ModuleIndex]
     $ImportTarget = if ($ModuleManifestPaths.Count -gt 0) { [string]$ModuleManifestPaths[$ModuleIndex] } else { $Name }
+    if ($CollectionSnapshot) { $InventoryProgress.WriteByte([byte][char]'I'); $InventoryProgress.Flush() }
     if ($StrictMode) {
         Import-Module -Name $ImportTarget -Force -ErrorAction Stop
     } else {
@@ -150,13 +160,20 @@ for ($ModuleIndex = 0; $ModuleIndex -lt $ModuleNames.Count; $ModuleIndex++) {
     $ImportedModulePaths += $ImportTarget
 }
 if ($ProbeCommand) {
+    if ($CollectionSnapshot) { $InventoryProgress.WriteByte([byte][char]'V'); $InventoryProgress.Flush() }
     if ($StrictMode) {
         Invoke-Expression $ProbeCommand | Out-Null
     } else {
         try { Invoke-Expression $ProbeCommand | Out-Null } catch { }
     }
 }
-$Rows = @(& $HelperScript -PolicyPath $PolicyPath)
+if ($CollectionSnapshot) {
+    $InventoryProgress.WriteByte([byte][char]'H')
+    $InventoryProgress.Flush()
+    $Rows = @(& $HelperScript -PolicyPath $PolicyPath -InventoryProgress $InventoryProgress)
+} else {
+    $Rows = @(& $HelperScript -PolicyPath $PolicyPath)
+}
 foreach ($Row in $Rows) {
     $Row | Add-Member -NotePropertyName PowerShellVersion -NotePropertyValue $PSVersionTable.PSVersion.ToString()
     $Row | Add-Member -NotePropertyName DotNetVersion -NotePropertyValue ([Environment]::Version.ToString())
@@ -169,7 +186,21 @@ foreach ($Row in $Rows) {
     $Row | Add-Member -NotePropertyName IsolatedModulePath -NotePropertyValue $env:PSModulePath
     $Row | Add-Member -NotePropertyName DllPicklePreloaded -NotePropertyValue (-not [string]::IsNullOrWhiteSpace($PreloadManifest))
 }
-ConvertTo-Json -InputObject @($Rows) -Depth 8 | Set-Content -LiteralPath $ResultPath -Encoding utf8NoBOM
+if ($CollectionSnapshot) {
+    $InventoryProgress.WriteByte([byte][char]'J')
+    $InventoryProgress.Flush()
+    $Json = Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject @($Rows) -Depth 8
+    $InventoryProgress.WriteByte([byte][char]'W')
+    $InventoryProgress.Flush()
+    $OutputFile = [IO.File]::Open($ResultPath, 'Open', 'Write', 'ReadWrite')
+    try { $OutputFile.Write([Text.Encoding]::UTF8.GetBytes($Json)) }
+    finally { $OutputFile.Dispose() }
+    $InventoryProgress.WriteByte([byte][char]'F')
+    $InventoryProgress.Flush()
+    $InventoryProgress.Dispose()
+} else {
+    ConvertTo-Json -InputObject @($Rows) -Depth 8 | Set-Content -LiteralPath $ResultPath -Encoding utf8NoBOM
+}
 '@
 
 $TempId = [System.Guid]::NewGuid().ToString('n')
@@ -198,14 +229,25 @@ try {
     if ($ProbeCommand) { $ChildArguments += @('-ProbeCommand', $ProbeCommand) }
     if ($Collection) {
         . "$PSScriptRoot/DLLPickle.ConsumerEvidence.ps1"
+        if ($ModuleName.Count -ne 1) { throw 'Inventory requires exactly one module.' }
         $Work = [IO.Directory]::CreateTempSubdirectory('dp-snapshot-').FullName
+        $Succeeded = $false
         try {
             $ChildArguments += '-StrictMode'
             $ChildArguments[$ChildArguments.IndexOf('-ResultPath') + 1] = Join-Path $Work 'result.json'
             $ChildArguments += '-CollectionSnapshot'
-            Invoke-DLLPickleConsumerChild -Request @{ SnapshotArguments = $ChildArguments } -Work $Work -Executable $ResolvedPowerShellExecutable
-            [IO.File]::Move((Join-Path $Work 'result.json'), $TempResult)
-        } finally { [IO.Directory]::Delete($Work, $true) }
+            $Request = @{
+                SnapshotArguments = $ChildArguments; SnapshotModule = $ModuleName[0]
+                ExpectedPS = [string]$PowerShellVersion; ExpectedTFM = $TargetFramework
+                HasProbe = [bool]$ProbeCommand; HasPreload = [bool]$PreloadDllPickleManifest
+            }
+            $Rows = @(Invoke-DLLPickleConsumerChild -Request $Request -Work $Work -Executable $ResolvedPowerShellExecutable)
+            $Succeeded = $true
+        } finally {
+            try { [IO.Directory]::Delete($Work, $true) }
+            catch { if ($Succeeded) { throw 'Inventory workspace cleanup failed.' } }
+        }
+        return $Rows
     } elseif ($Strict.IsPresent) {
         $ChildArguments += '-StrictMode'
         $Raw = & $ResolvedPowerShellExecutable @ChildArguments 2>&1

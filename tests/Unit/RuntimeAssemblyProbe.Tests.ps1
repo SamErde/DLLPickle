@@ -59,6 +59,123 @@ Describe 'Get-DLLPickleLoadedTrackedAssembly' -Tag 'Unit' {
     }
 }
 
+Describe 'Inventory snapshot supervision' -Tag Unit {
+    BeforeAll {
+        . (Join-Path $RepoRoot 'tools/DLLPickle.ConsumerEvidence.ps1')
+        $PolicyFile = Get-TempPolicyPath -TrackedAssemblies @('System.Management.Automation')
+        $Fixture = Join-Path $TestDrive 'ExchangeOnlineManagement.psm1'
+        'function Write-Host { throw "vendor-secret" }; function ConvertTo-Json { throw "vendor-secret" }' | Set-Content -LiteralPath $Fixture
+        $Options = @{
+            Collection = $true; ModuleName = 'ExchangeOnlineManagement'; ModuleManifestPath = $Fixture
+            PolicyPath = $PolicyFile; PowerShellExecutable = [Environment]::ProcessPath
+            PowerShellVersion = $PSVersionTable.PSVersion; TargetFramework = 'net{0}.0' -f [Environment]::Version.Major
+        }
+    }
+
+    It 'separates sanitized milestones from actual rows even with a shadowed child command' {
+        $Log = Join-Path $TestDrive 'success.log'
+        $Result = @(& $SnapshotScript @Options -ProbeCommand '[Console]::Error.WriteLine("vendor-secret")' 6> $Log)
+        $Result.Count | Should -Be 1
+        $Result[0].Name | Should -BeExactly 'System.Management.Automation'
+        $Lines = Get-Content $Log -Raw
+        $Lines | Should -Match 'module=ExchangeOnlineManagement parent=complete child=written failure=none'
+        $Lines | Should -Not -Match 'vendor-secret|[/\\]'
+    }
+
+    It 'preserves explicit empty and multiple row arrays' {
+        $Params = $Options.Clone()
+        $Params.PolicyPath = Get-TempPolicyPath -TrackedAssemblies @('DLLPickle.NotLoaded')
+        @(& $SnapshotScript @Params 6>$null) | Should -HaveCount 0
+        $Params.PolicyPath = Get-TempPolicyPath -TrackedAssemblies @('System.Management.Automation','System.Private.CoreLib')
+        @(& $SnapshotScript @Params 6>$null) | Should -HaveCount 2
+    }
+
+    It 'reports the host mismatch with validated expected and observed identifiers' {
+        $Log = Join-Path $TestDrive 'mismatch.log'
+        $Params = $Options.Clone()
+        $Params.PowerShellVersion = [version]'7.4.999'
+        { & $SnapshotScript @Params 6> $Log } | Should -Throw '*PowerShell version mismatch*'
+        $Lines = Get-Content $Log -Raw
+        $Lines | Should -Match 'failure=host-mismatch'
+        $Lines | Should -Match 'expectedPS=7\.4\.999 observedPS=7\.'
+        $Lines | Should -Match 'exit=81'
+    }
+
+    It 'retains only the last boundary and failure category when the probe throws' {
+        $Log = Join-Path $TestDrive 'failure.log'
+        { & $SnapshotScript @Options -ProbeCommand 'throw "vendor-secret"' 6> $Log } | Should -Throw '*exit 1*'
+        $Lines = Get-Content $Log -Raw
+        $Lines | Should -Match 'child=invoke failure=exit'
+        $Lines | Should -Not -Match 'vendor-secret|[/\\]'
+    }
+
+    It 'keeps the primary verdict for <Kind> without echoing child data' -ForEach @(
+        @{ Kind = 'startup'; Code = 'exit 9'; Pattern = 'parent=exit child=unavailable failure=exit'; Wait = 30 }
+        @{ Kind = 'stale'; Code = "Write-Fixture 'phase' 'stale-vendor-secret'; exit 8"; Pattern = 'child=unavailable failure=exit'; Wait = 30 }
+        @{ Kind = 'partial'; Code = 'Write-Fixture phase "$InventoryToken|7.4.21|net8.0|STI"; [Threading.Thread]::Sleep(60000)'; Pattern = 'parent=wait-exit child=import failure=timeout'; Wait = 30 }
+        @{ Kind = 'invalid'; Code = "Write-Fixture phase 'vendor-secret'"; Pattern = 'child=unavailable failure=invalid-progress'; Wait = 30 }
+    ) {
+        $Work = (New-Item -ItemType Directory "$TestDrive/$Kind").FullName
+        $File = Join-Path $Work 'child.ps1'
+        $Log = Join-Path $Work 'report.log'
+        @'
+param($InventoryToken)
+function Write-Fixture($Name, $Text) {
+    $File = if ($Name -eq 'phase') { 'result.json.phase' } else { 'result.json' }
+    $Stream = [IO.File]::Open((Join-Path $PSScriptRoot $File), 'Open', 'Write', 'ReadWrite')
+    try { $Stream.Write([Text.Encoding]::UTF8.GetBytes($Text)); $Stream.Flush() } finally { $Stream.Dispose() }
+}
+[Console]::WriteLine('vendor-secret')
+[Console]::Error.WriteLine('vendor-secret')
+Write-Fixture result '[]'
+'@ + [Environment]::NewLine + $Code | Set-Content -LiteralPath $File
+        $Request = @{
+            SnapshotArguments = @('-NoProfile','-NonInteractive','-File',$File)
+            SnapshotModule = 'vendor-secret'; ExpectedPS = '7.4.21-vendor-secret'; ExpectedTFM = 'vendor-secret'
+        }
+        $Engine = [Environment]::ProcessPath
+        { Invoke-DLLPickleConsumerChild -Request $Request -Work $Work -Executable $Engine -TimeoutSeconds $Wait 6> $Log } | Should -Throw
+        $Lines = Get-Content $Log -Raw
+        $Lines | Should -Match $Pattern
+        $Lines | Should -Not -Match 'vendor-secret|[/\\]'
+    }
+
+    It 'rejects stale, oversized, injected and out-of-order progress' {
+        $Token = [guid]::NewGuid().ToString('N')
+        $Stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes("$Token|7.4.21|net8.0|STI"))
+        try {
+            (Read-DLLPickleSnapshotProgress -Stream $Stream -Token $Token -Sequence 'STIVHEJWF').Phase | Should -BeExactly 'import'
+        } finally { $Stream.Dispose() }
+        foreach ($Text in @(
+            "$([guid]::NewGuid().ToString('N'))|7.4.21|net8.0|STI",
+            "wrong|7.4.21|net8.0|STI", "$Token|7.4.21|net8.0|STIvendor-secret",
+            "$Token|7.4.21|net8.0|STIE", ("$Token|7.4.21|net8.0|STI" + [char]10),
+            "$Token|7.4.21|net8.0|STII", ("$Token|7.4.21|net8.0|STI" + ('x' * 100))
+        )) {
+            $Stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Text))
+            try { { Read-DLLPickleSnapshotProgress -Stream $Stream -Token $Token -Sequence 'STIVHEJWF' } | Should -Throw }
+            finally { $Stream.Dispose() }
+        }
+    }
+
+    It 'refuses broken arrays and late parses without emitting a partial result' {
+        foreach ($Text in '', '{}', 'null', '[null]', '[1]', '[{}]', '[{"Name":"x","bad":[[1]]}]',
+            ('[' + ('{"Name":"x"},' * 1024) + '{"Name":"x"}]'), '[{"Name":"x","name":"y"}]', ('x' * (4MB + 1))) {
+            $Stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($Text))
+            try { { Read-DLLPickleSnapshotResult -Stream $Stream -Timer ([Diagnostics.Stopwatch]::StartNew()) -Budget 60000 } | Should -Throw }
+            finally { $Stream.Dispose() }
+        }
+        $Stream = [IO.MemoryStream]::new()
+        Mock Read-DLLPickleSnapshotText { Start-Sleep -Milliseconds 250; '[{"Name":"late"}]' }
+        $Timer = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            { Read-DLLPickleSnapshotResult -Stream $Stream -Timer $Timer -Budget 200 } | Should -Throw '*Timed out*'
+            { Read-DLLPickleSnapshotResult -Stream $Stream -Timer $Timer -Budget 1 } | Should -Throw '*Timed out*'
+            Should -Invoke Read-DLLPickleSnapshotText -Exactly -Times 1
+        } finally { $Stream.Dispose() }
+    }
+}
+
 Describe 'Get-DLLPickleRuntimeAssemblySnapshot' -Tag 'Unit' {
     It 'sources its filter from -PolicyPath and returns tracked assemblies loaded in the child session' {
         $Policy = Get-TempPolicyPath -TrackedAssemblies @('System.Management.Automation')
