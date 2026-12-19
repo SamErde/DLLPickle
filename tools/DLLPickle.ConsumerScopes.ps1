@@ -164,11 +164,13 @@ function Read-DLLPickleEdge {
             $Edge = [ordered]@{ Token = $Token }
             $Edges.Add($Edge)
             try {
+                $Operation = 'resolve-type'
                 if ($Token -lt 0x02000000) {
                     $Type = $Assembly.ManifestModule.ResolveType($Token)
                     $Targets[$Value] = $Type
                     if ($Type.FullName -cne $Parent.Split('/')[2]) { throw 'Type name mismatch.' }
                 } else {
+                    $Operation = if ([int]$Parent -ge 0x1b000000) { 'resolve-typespec-member-without-context' } else { 'resolve-member' }
                     $Member = $Assembly.ManifestModule.ResolveMember($Token)
                     $Type = $Member.DeclaringType
                     $Edge.Signature = $Member.ToString()
@@ -176,6 +178,7 @@ function Read-DLLPickleEdge {
                     $Declared = if ($Targets[$Parent]) { $Targets[$Parent] } else { $Assembly.ManifestModule.ResolveType([int]$Parent) }
                     if ($Member.Name -cne $Name -or !$Type.IsAssignableFrom($Declared)) { throw 'Member mismatch.' }
                 }
+                $Operation = 'check-provider'
                 $Provider = $Type.Assembly
                 $Context = [Runtime.Loader.AssemblyLoadContext]::GetLoadContext($Provider)
                 $Edge.Owner = Get-BindingAsset $Provider.Location
@@ -187,6 +190,7 @@ function Read-DLLPickleEdge {
                 if (!$Edge.SameInstance) { throw 'Changed provider.' }
             } catch {
                 $Cause = $_.Exception.GetBaseException()
+                $Edge.Operation = $Operation
                 $Edge.Error = '{0}:0x{1:X8}' -f $Cause.GetType().Name, $Cause.HResult
                 $Failures.Add("Edge $Key $Token $($Edge.Error)")
             }

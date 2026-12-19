@@ -92,8 +92,20 @@ if (-not $PolicyPath) {
     $PolicyPath = Join-Path -Path (Resolve-Path (Join-Path $PSScriptRoot '..')).Path -ChildPath 'build/dependency-policy.json'
 }
 
+if ($Collection) {
+    $PolicyPath = (Resolve-Path -LiteralPath $PolicyPath -ErrorAction Stop).ProviderPath
+    if ($PreloadDllPickleManifest) {
+        $PreloadDllPickleManifest = (Resolve-Path -LiteralPath $PreloadDllPickleManifest -ErrorAction Stop).ProviderPath
+    }
+    $ResolvedModuleManifestPaths = @(foreach ($Path in $ResolvedModuleManifestPaths) {
+        (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    })
+    $ModuleSearchPath = @(foreach ($Path in $ModuleSearchPath) {
+        (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath
+    })
+}
 $ChildScript = @'
-param($ModuleNames, $ModuleManifestPathsEncoded, $IsolatedModulePath, $PreloadManifest, $ProbeCommand, $HelperScript, $PolicyPath, $ResultPath, $ExpectedPowerShellVersion, $ExpectedTargetFramework, [switch]$StrictMode)
+param($ModuleNames, $ModuleManifestPathsEncoded, $IsolatedModulePath, $PreloadManifest, $ProbeCommand, $HelperScript, $PolicyPath, $ResultPath, $ExpectedPowerShellVersion, $ExpectedTargetFramework, [switch]$StrictMode, [switch]$CollectionSnapshot)
 $ModuleNames = $ModuleNames -split ','
 $ModuleManifestPaths = if ($ModuleManifestPathsEncoded) {
     $ManifestJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($ModuleManifestPathsEncoded))
@@ -106,9 +118,11 @@ $env:PSModulePath = if ($IsolatedModulePath) { $IsolatedModulePath } else { $env
 $ErrorActionPreference = if ($StrictMode) { 'Stop' } else { 'Continue' }
 $ActualTargetFramework = 'net{0}.0' -f [Environment]::Version.Major
 if ($ExpectedPowerShellVersion -and $PSVersionTable.PSVersion.ToString() -ne $ExpectedPowerShellVersion) {
+    if ($CollectionSnapshot) { exit 81 }
     throw "PowerShell version mismatch. Expected $ExpectedPowerShellVersion but detected $($PSVersionTable.PSVersion)."
 }
 if ($ExpectedTargetFramework -and $ActualTargetFramework -ne $ExpectedTargetFramework) {
+    if ($CollectionSnapshot) { exit 82 }
     throw "Target framework mismatch. Expected $ExpectedTargetFramework but detected $ActualTargetFramework."
 }
 if ($PreloadManifest) {
@@ -188,6 +202,7 @@ try {
         try {
             $ChildArguments += '-StrictMode'
             $ChildArguments[$ChildArguments.IndexOf('-ResultPath') + 1] = Join-Path $Work 'result.json'
+            $ChildArguments += '-CollectionSnapshot'
             Invoke-DLLPickleConsumerChild -Request @{ SnapshotArguments = $ChildArguments } -Work $Work -Executable $ResolvedPowerShellExecutable
             [IO.File]::Move((Join-Path $Work 'result.json'), $TempResult)
         } finally { [IO.Directory]::Delete($Work, $true) }

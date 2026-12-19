@@ -54,7 +54,7 @@ function Assert-DLLPickleConsumerCoverage {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Result, [Parameter(Mandatory)]$Case, [Parameter(Mandatory)]$RuntimeProfile)
-    Assert-DLLPickleDirectShape $Result $Case $RuntimeProfile
+    Assert-DLLPickleDirectShape -Result $Result -Case $Case -RuntimeProfile $RuntimeProfile
     if ($Result.Failures -isnot [array] -or $Result.Failures.Count -or @($Result.Rows | Where-Object Failure).Count) {
         throw "Consumer errors in $($Case.Id): $($Result.Failures[0])"
     }
@@ -201,6 +201,16 @@ function Get-DLLPickleModuleDigest {
     Get-DLLPickleConsumerDigest $Files
 }
 
+function Assert-DLLPickleTransportTime {
+    <# .SYNOPSIS
+    Check integer milliseconds at collection and readback without PowerShell coercion.
+    #>
+    param($Milliseconds)
+    if (($Milliseconds -isnot [int] -and $Milliseconds -isnot [long]) -or $Milliseconds -lt 1 -or $Milliseconds -ge 60000) {
+        throw 'Invalid transport duration.'
+    }
+}
+
 function Invoke-DLLPickleConsumerChild {
     <# .SYNOPSIS
     Runs a time-limited worker without inheriting credentials or module search paths.
@@ -263,12 +273,18 @@ function Invoke-DLLPickleConsumerChild {
             } catch { throw 'Timed out with uncertain descendant or stream containment.' }
             throw "Timed out after $TimeoutSeconds seconds."
         }
+        if ($Request.SnapshotArguments -and $Child.ExitCode -eq 81) { throw 'PowerShell version mismatch.' }
+        if ($Request.SnapshotArguments -and $Child.ExitCode -eq 82) { throw 'Target framework mismatch.' }
         if ($Child.ExitCode -ne 0) { throw "Worker failed (exit $($Child.ExitCode))." }
         $File = Get-Item -LiteralPath $OutputFile -ErrorAction Stop
         if ($File.Length -gt 4MB -or $File.LinkType) { throw 'Oversized or unsafe consumer evidence.' }
         if ($Request.SnapshotArguments) { return }
-        if ($Request.Nonce) { $Request.TransportMilliseconds = $Timer.ElapsedMilliseconds }
-        Read-DLLPickleReceipt $OutputFile
+        $Receipt = Read-DLLPickleReceipt $OutputFile
+        $Elapsed = $Timer.ElapsedMilliseconds
+        if ($Elapsed -ge $Budget) { throw 'Timed out reading worker receipt.' }
+        Assert-DLLPickleTransportTime $Elapsed
+        if ($Request.Nonce) { $Request.TransportMilliseconds = $Elapsed }
+        $Receipt
     } finally {
         $Child.Dispose()
     }

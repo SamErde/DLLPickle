@@ -122,6 +122,13 @@ Describe 'Profile-specific conflict baseline enforcement' -Tag 'Unit' {
             ScenarioEvidencePath = $Fixture.ScenarioPath
             NormalizedEvidencePath = $Fixture.NormalizedPath
         }
+        { & $script:ToolPath @Inputs -Collection } | Should -Throw '*Missing or failed consumer evidence*'
+        $Scenario = Get-Content $Fixture.ScenarioPath -Raw | ConvertFrom-Json
+        $Scenario | Add-Member -Force NoteProperty SchemaVersion 1
+        $Scenario | ConvertTo-Json -Depth 40 | Set-Content $Fixture.scenarioPath
+        (& $script:ToolPath @Inputs -PassThru).Status | Should -BeExactly 'AcceptedUnchanged'
+        $Scenario.SchemaVersion = 2
+        $Scenario | ConvertTo-Json -Depth 40 | Set-Content $Fixture.scenarioPath
         { & $script:ToolPath @Inputs } | Should -Throw '*Missing or failed consumer evidence*'
     }
 

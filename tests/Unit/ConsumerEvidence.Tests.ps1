@@ -51,6 +51,9 @@ Describe 'Credential-free consumer evidence' -Tag Unit {
         { Test-DLLPickleConsumerReport @{ Passed = $true } @{} } | Should -Throw '*Missing or failed*'
         { Assert-DLLPickleConsumerSuite @{ Cases = @() } @{} } | Should -Throw '*Incomplete*'
         $Digest = Get-DLLPickleConsumerDigest @{ Pass = $true }
+        foreach ($Invalid in $Digest.ToUpperInvariant(), ($Digest + [char]10)) {
+            { Get-DLLPickleScenarioFingerprint -ProfileKey example -Scenario @() -ConsumerDigest $Invalid } | Should -Throw
+        }
         $First = Get-DLLPickleScenarioFingerprint -ProfileKey example -Scenario @() -ConsumerDigest $Digest
         $First | Should -Not -Be (Get-DLLPickleScenarioFingerprint -ProfileKey example -Scenario @())
         $First | Should -Not -Be (Get-DLLPickleScenarioFingerprint -ProfileKey example -Scenario @() -ConsumerDigest ('b' * 64))
@@ -199,6 +202,13 @@ Describe 'Blocked collection contract' -Tag Unit {
         @($Plan | Where-Object Mode -EQ deferred).Count | Should -Be 24
     }
 
+    It 'rejects invalid or over-budget transport times' {
+        foreach ($Duration in -1, 0, 60000, 0.5, '5', '100000', $null) {
+            { Assert-DLLPickleTransportTime $Duration } | Should -Throw
+        }
+        Assert-DLLPickleTransportTime 59999L
+    }
+
     It 'rejects a hidden or mixed error even after an expected Teams error' {
         $Expected = 'must call the Connect-MicrosoftTeams cmdlet before calling any other cmdlets'
         { Assert-DLLPickleCommandError 'Get-Team' @($Expected) } | Should -Not -Throw
@@ -207,18 +217,40 @@ Describe 'Blocked collection contract' -Tag Unit {
     }
 
     It 'rejects same-count substitution, missing scan, wrong owner and wrong scope' {
-        $Expected = @{ path = 'az/a'; sha256 = 'a'; typeList = @('one'); memberList = @('two'); special = @(); exports = @() }
+        $Expected = @{ path = 'az/a'; sha256 = 'a'; scope = @('identity'); parentScope = @{ '1' = 10 }; typeList = @('one'); memberList = @('two'); special = @(); exports = @() }
         $Scan = $Expected.Clone()
         $Scan.Scanned = $true
         $Scan.SameContext = $true
         { Assert-DLLPickleScan $Expected $Scan } | Should -Not -Throw
-        foreach ($Field in 'path','sha256','typeList','memberList','special','exports','Scanned','SameContext') {
+        foreach ($Field in 'path','sha256','scope','parentScope','typeList','memberList','special','exports','Scanned','SameContext') {
             $Bad = $Scan.Clone()
             $Bad[$Field] = @('wrong')
             { Assert-DLLPickleScan $Expected $Bad } | Should -Throw
         }
         $Expected.typeList = $Expected.memberList = @()
         { Assert-DLLPickleScan $Expected $null } | Should -Throw
+    }
+
+    It 'requires both exact Exchange prerequisites but keeps the live inventory at six' {
+        $Root = Join-Path $TestDrive 'gallery'
+        $Names = @('Microsoft.Graph.Authentication/2.42.0','ExchangeOnlineManagement/3.11.1','Az.Storage/9.8.0',
+            'Az.Accounts/5.5.5','MicrosoftTeams/8.1.0','Az.Resources/10.2.3')
+        foreach ($Name in $Names) { $null = New-Item -ItemType Directory (Join-Path $Root $Name) -Force }
+        { Get-DLLPickleLiveInput $Root } | Should -Throw '*Unexpected module root*'
+        foreach ($Name in 'PowerShellGet/2.2.6','PackageManagement/1.4.8.1') {
+            $null = New-Item -ItemType Directory (Join-Path $Root $Name) -Force
+        }
+        Mock Get-DLLPickleModuleDigest {
+            if ($Root -like '*PowerShellGet*' -and (Test-Path (Join-Path $Root 'changed.dll'))) { return 'changed' }
+            $AllPins[$Pin.Key]
+        }
+        $Live = Get-DLLPickleLiveInput $Root
+        $Live.Count | Should -Be 6
+        $Live.Contains('PowerShellGet/2.2.6') | Should -BeFalse
+        'mutated' | Set-Content "$Root/PowerShellGet/2.2.6/changed.dll"
+        { Get-DLLPickleLiveInput $Root } | Should -Throw '*Unknown live module PowerShellGet*'
+        $null = New-Item -ItemType Directory "$Root/unexpected"
+        { Get-DLLPickleLiveInput $Root } | Should -Throw '*Unexpected module root*'
     }
 
     It 'retains all unfinished keys on setup failure and rejects a reused ledger' {
@@ -294,6 +326,9 @@ Describe 'Blocked collection contract' -Tag Unit {
             )
         }
         $Receipt = [ordered]@{ Key = $Slot.Key; Mode = 'original'; Nonce = $Slot.Nonce; Source = $Ledger.Source; Evidence = $Evidence }
+        $Evidence.Phases = @('host|import/Az.Storage','import/ExchangeOnlineManagement','complete')
+        { Get-DLLPickleDiagnosticStatus $Evidence $Plan[4] $Ledger.Inputs } | Should -Throw '*phase coverage*'
+        $Evidence.Phases = @('host','import/Az.Storage','import/ExchangeOnlineManagement','complete')
         # Recomputed transport hashes must not hide forged command or status information.
         foreach ($Mutation in 'none','status','lookup','stage','inputs','attempt') {
             $Slot.Status = if ($Mutation -eq 'status') { 'binding-failure' } else { 'observed' }
@@ -309,7 +344,74 @@ Describe 'Blocked collection contract' -Tag Unit {
             $Finding = Get-DLLPickleBlockedFinding $Folder $Key '7.6' 'failure'
             $Expected = switch ($Mutation) { 'none' { 'BlockedCollection' } 'inputs' { 'InvalidCell' } 'attempt' { 'InvalidCell' } default { 'InvalidWorker' } }
             $Finding.Status | Should -BeExactly $Expected -Because $Mutation
+            if ($Mutation -eq 'lookup') { $FirstInvalid = $Finding.FindingFingerprint }
+            if ($Mutation -eq 'stage') { $Finding.FindingFingerprint | Should -Not -Be $FirstInvalid }
         }
+    }
+
+    It 'reads real nested references, generic members, exports and empty scopes on a synthetic PE' {
+        # Use a fresh process so the synthetic assemblies cannot affect later tests or lock the test drive.
+        $Path = Join-Path $TestDrive 'scan.ps1'
+        @'
+param($Tools, $Root)
+$ErrorActionPreference = 'Stop'
+. "$Tools/DLLPickle.Collection.ps1"
+. "$Tools/DLLPickle.ConsumerScopes.ps1"
+$ProviderPath = Join-Path $Root 'Provider.dll'
+$File = Join-Path $Root 'Consumer.dll'
+Add-Type -OutputAssembly $ProviderPath -TypeDefinition 'namespace Fixture { public class Outer { public class Inner {} } public class Box<T> { public void Take(T value) {} } public class Moved {} }'
+Add-Type -OutputAssembly $File -ReferencedAssemblies $ProviderPath -TypeDefinition @"
+using Fixture;
+[assembly:System.Runtime.CompilerServices.TypeForwardedTo(typeof(Moved))]
+public class Reader { public Outer.Inner Read(Box<int> b) { b.Take(1); return null; } }
+"@
+$Default = [Runtime.Loader.AssemblyLoadContext]::Default
+$Library = $Default.LoadFromAssemblyPath($ProviderPath)
+$Consumer = $Default.LoadFromAssemblyPath($File)
+$Family = $Library.GetName().Name
+$Target = "$Family/0.0.0.0"
+$Request = @{ Profile = @{ TargetFramework = 'test'; PowerShellVersion = 'test' }; Order = 'E' }
+$Expected = @{
+    path = 'bundle/test/Consumer.dll'; sha256 = (Get-FileHash $File).Hash
+    assembly = @($Consumer.GetName().Name, '0.0.0.0'); scope = $Family
+    parentScope = [ordered]@{ '16777223' = 10; '16777224' = 31; '16777225' = 10 }
+    typeList = @("16777223 $Target/Fixture.Outer", "16777224 $Target/Fixture.Outer+Inner", ('16777225 {0}/Fixture.Box`1' -f $Target))
+    memberList = @()
+    special = @(,@(167772165,452984833,($Target + '/Fixture.Box`1'),'1512250108','Take','2001011300'))
+    exports = @(,@('Fixture.Moved',2097152,$Target))
+}
+function Get-BindingAsset($Path) {
+    if ($Path -eq $File) { return 'bundle/Consumer.dll' }
+    if ($Path -eq $ProviderPath) { return 'bundle/Provider.dll' }
+    throw 'Not selected.'
+}
+function Get-BindingHash($Path) { (Get-FileHash $Path).Hash }
+function Get-DLLPickleScope { [ordered]@{ synthetic = $Expected } }
+$Evidence = @{ Scopes = [Collections.Generic.List[object]]::new() }
+$Failures = [Collections.Generic.List[string]]::new()
+Get-DLLPickleScopeScan $Consumer $Expected
+Read-DLLPickleEdge 'walk'
+$Scan = $Evidence.Scopes[0]
+if ($Failures.Count -or $Scan.State -ne 'scanned' -or $Scan.Edges.Count -ne 4 -or $Scan.Edges[3].Signature -notlike '*Take*') {
+    throw "Unexpected scoped results $Failures"
+}
+$Expected.scope = 'Absent'
+$Expected.typeList = $Expected.special = @()
+$Expected.parentScope = [ordered]@{}
+Get-DLLPickleScopeScan $Consumer $Expected
+$Other = [Runtime.Loader.AssemblyLoadContext]::new('Default', $true)
+try {
+    $Rejected = $false
+    try { Get-DLLPickleScopeScan ($Other.LoadFromAssemblyPath($File)) $Expected } catch { $Rejected = $true }
+    if (!$Rejected) { throw 'Accepted a second context.' }
+} finally { $Other.Unload() }
+$Expected.sha256 = '0' * 64
+$Rejected = $false
+try { Get-DLLPickleScopeScan $Consumer $Expected } catch { $Rejected = $true }
+if (!$Rejected) { throw 'Accepted a substituted requester.' }
+'@ | Set-Content -LiteralPath $Path
+        $Log = & ([Environment]::ProcessPath) -NoProfile -NonInteractive -File $Path $script:Tools $TestDrive 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($Log | Out-String)
     }
 
     It 'rejects a missing downstream scan despite a direct or passive provider' {

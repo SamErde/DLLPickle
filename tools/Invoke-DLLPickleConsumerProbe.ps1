@@ -50,7 +50,7 @@ function Write-BindingSnapshot {
     param([string]$Step, [switch]$Transition)
     $Observed = foreach ($Context in [Runtime.Loader.AssemblyLoadContext]::All) {
         foreach ($Assembly in $Context.Assemblies) {
-            if ($Assembly.GetName().Name -notmatch '^(Microsoft\.Identity|System\.Identity|Azure\.Core$|System\.ClientModel$|Microsoft\.Bcl\.Cryptography$|System\.Formats\.Asn1$|System\.Security\.Cryptography\.(Pkcs|ProtectedData)$)') { continue }
+            if ($Assembly.GetName().Name -notmatch '^(Microsoft\.Identity|System\.Identity|Azure\.(Core|Identity)$|System\.ClientModel$|Microsoft\.Bcl\.Cryptography$|System\.Formats\.Asn1$|System\.Security\.Cryptography\.(Pkcs|ProtectedData)$)') { continue }
             [pscustomobject]@{
                 Context = $Context.Name
                 Identity = $Assembly.FullName
@@ -393,7 +393,7 @@ try {
         Read-DLLPickleEdge 'recheck'
         Write-BindingSnapshot 'final' -Transition
         $Evidence.NativeMappings = @((Get-Process -Id $PID).Modules | Where-Object ModuleName -Match 'msalruntime' |
-            ForEach-Object { @{ Asset = Get-BindingAsset $_.FileName; Hash = Get-BindingHash $_.FileName } })
+            ForEach-Object { [ordered]@{ Asset = Get-BindingAsset $_.FileName; Hash = Get-BindingHash $_.FileName } } | Sort-Object Asset, Hash)
     }
     $Evidence.Phases.Add('complete')
 } catch {

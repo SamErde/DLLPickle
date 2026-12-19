@@ -90,7 +90,7 @@ if ($Collection) {
         Inventory = $Inventory
         PowerShellExecutable = $ResolvedPowerShellExecutable
         Manifest = $ResolvedDLLPickleManifestPath
-        OutputPath = [IO.Path]::GetFullPath($OutputPath)
+        OutputPath = (Resolve-Path -LiteralPath $OutputPath -ErrorAction Stop).ProviderPath
         ArchiveRoot = $ConsumerArchiveRoot
     }
     & "$PSScriptRoot/Invoke-DLLPickleConsumerSuite.ps1" @Parameters

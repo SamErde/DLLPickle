@@ -396,7 +396,8 @@ jobs:
           }
           $Supervisor = [Diagnostics.Process]::Start($Start)
           try {
-              if (!$Supervisor.WaitForExit([int]$Remaining.TotalMilliseconds)) {
+              $Remaining = ([datetime]$env:CELL_DEADLINE).ToUniversalTime() - [datetime]::UtcNow
+              if ($Remaining.TotalMilliseconds -le 0 -or !$Supervisor.WaitForExit([int]$Remaining.TotalMilliseconds)) {
                   $Supervisor.Kill($true)
                   throw 'Cell deadline reached.'
               }
@@ -420,6 +421,7 @@ jobs:
           $GapReport | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ValidationGapsPath -Encoding utf8
           $NormalizedEvidencePath = Join-Path $EvidenceRoot 'normalized-profile-evidence.json'
           $NormalizedEvidenceParameters = @{
+              Collection = $true
               InventoryPath = $InventoryPath
               ConflictMatrixPath = $ConflictMatrixPath
               ScenarioEvidencePath = $ScenarioEvidencePath
@@ -431,6 +433,7 @@ jobs:
           }
           ./tools/New-DLLPickleNormalizedProfileEvidence.ps1 @NormalizedEvidenceParameters | Out-Null
           $BaselineParameters = @{
+              Collection = $true
               PolicyPath = './build/dependency-policy.json'
               ConflictMatrixPath = $ConflictMatrixPath
               ScenarioEvidencePath = $ScenarioEvidencePath

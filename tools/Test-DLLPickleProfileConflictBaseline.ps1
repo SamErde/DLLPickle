@@ -29,6 +29,8 @@ System.Management.Automation.PSCustomObject
 [CmdletBinding()]
 [OutputType([pscustomobject])]
 param (
+    [switch]$Collection,
+
     [Parameter(Mandatory)]
     [string]$PolicyPath,
 
@@ -53,8 +55,9 @@ $ErrorActionPreference = 'Stop'
 $Policy = Get-Content -LiteralPath $PolicyPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 $Matrix = Get-Content -LiteralPath $ConflictMatrixPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
 $ScenarioEvidence = Get-Content -LiteralPath $ScenarioEvidencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-if ($ScenarioEvidence.SchemaVersion -eq 2 -or $ScenarioEvidence.ConsumerSuite -or
-    'ExchangeOnlineManagement' -in $Policy.monitoredModules.name) {
+$Version = $ScenarioEvidence.SchemaVersion
+if ($Collection -or ($null -ne $Version -and (($Version -isnot [int] -and $Version -isnot [long]) -or $Version -ne 1)) -or
+    @($ScenarioEvidence.PSObject.Properties.Name | Where-Object { $_ -in 'ConsumerSuite','Workers','Ready','Blockers' }).Count) {
     throw 'Missing or failed consumer evidence. Diagnostic evidence cannot qualify or replace an accepted snapshot.'
 }
 $NormalizedEvidence = Get-Content -LiteralPath $NormalizedEvidencePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop

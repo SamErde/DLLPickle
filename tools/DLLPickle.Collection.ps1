@@ -105,6 +105,16 @@ function Save-DLLPickleLedger {
     [IO.File]::Move("$Path.tmp", $Path, $true)
 }
 
+function Get-DLLPickleGalleryDependency {
+    <# .SYNOPSIS
+    Save-Module also stages both Exchange prerequisites. Keep them out of the six monitored rows.
+    #>
+    [ordered]@{
+        'PackageManagement/1.4.8.1' = 'dd17a42b89b9e0623b05d11c7d682245d23a7bc0b2ff1d4b11ab9e25c918e5b0'
+        'PowerShellGet/2.2.6' = '7ba4bb1b9f66aa76057e325e10730d212a089102932c242adcc0d35249bfbeeb'
+    }
+}
+
 function Get-DLLPickleLiveInput {
     <# .SYNOPSIS
     Check the six live executable trees against independent archive extractions before any import.
@@ -118,10 +128,11 @@ function Get-DLLPickleLiveInput {
         'MicrosoftTeams/8.1.0' = '48811e3453c09900c43d261162e421240f184cf0ef16aac8d157201a30be4807'
         'Az.Resources/10.2.3' = 'eb8dede3b1fad7a937a8d5015afbd6e8efe3aa798e3938bf944440e7d0fa9428'
     }
+    $AllPins = $Pins + (Get-DLLPickleGalleryDependency)
     $Folders = @(Get-ChildItem -LiteralPath $Root -Directory -Force)
-    if ($Folders.Count -ne $Pins.Count -or (Get-Item -LiteralPath $Root).LinkType -or
+    if ($Folders.Count -ne $AllPins.Count -or (Get-Item -LiteralPath $Root).LinkType -or
         @(Get-ChildItem -LiteralPath $Root -Force -Recurse | Where-Object LinkType).Count) { throw 'Unexpected module root.' }
-    foreach ($Pin in $Pins.GetEnumerator()) {
+    foreach ($Pin in $AllPins.GetEnumerator()) {
         $Name, $Version = $Pin.Key.Split('/')
         $Directories = @(Get-ChildItem -LiteralPath (Join-Path $Root $Name) -Directory -Force)
         if ($Directories.Count -ne 1 -or $Directories[0].Name -cne $Version -or
@@ -177,7 +188,7 @@ function Get-DLLPickleBlockedFinding {
             if ((Get-Item -LiteralPath $Path).Length -gt 1MB) { throw 'Oversized ledger.' }
             $Plan = @(Get-DLLPickleWorkerPlan $Line)
             $Ledger = Read-DLLPickleReceipt $Path
-            Assert-DLLPickleLedger $Ledger $Plan $Key
+            Assert-DLLPickleLedger -Ledger $Ledger -Plan $Plan -ProfileKey $Key
             $Files = @(Get-ChildItem -LiteralPath $Root -Force)
             if ($Files.Count -gt 59 -or @($Files | Where-Object {
                         $_.PSIsContainer -or $_.LinkType -or $_.Name -cnotmatch '^(scenario-evidence|upstream-inventory|conflict-matrix|worker-([0-9]|[1-4][0-9]|5[0-5]))\.json$'
@@ -194,16 +205,18 @@ function Get-DLLPickleBlockedFinding {
                     }
                     $Rows.Add("$($Slot.Key)|$($Slot.Status)|$($Slot.Exit)|$($Slot.Failure)")
                     if ($Slot.Digest) {
-                        if ($Slot.Exit -ne 0 -or !$Slot.TransportMilliseconds -or $Slot.TransportMilliseconds -ge 60000 -or
+                        Assert-DLLPickleTransportTime $Slot.TransportMilliseconds
+                        if ($Slot.Exit -ne 0 -or
                             (Get-Item -LiteralPath $File -ErrorAction Stop).Length -gt 4MB) { throw 'Invalid transport.' }
                         $Receipt = Read-DLLPickleReceipt $File
-                        Assert-DLLPickleReceipt $Receipt $Plan[$Index] $Slot.Nonce $Ledger.Source $Slot.Digest
+                        Assert-DLLPickleReceipt -Receipt $Receipt -Worker $Plan[$Index] -Nonce $Slot.Nonce -Source $Ledger.Source -Digest $Slot.Digest
                         $Digest = Get-DLLPickleObservationDigest $Receipt.Evidence
                         if ($Digest -cne $Slot.Observation) { throw 'Tampered observation.' }
-                        $StatusFromReceipt = Get-DLLPickleDiagnosticStatus $Receipt.Evidence $Plan[$Index] $Ledger.Inputs
+                        # Retain distinct validated failures even if a later scope or verdict check rejects the worker.
+                        $Rows.Add("$($Slot.Key)|$Digest")
+                        $StatusFromReceipt = Get-DLLPickleDiagnosticStatus -Result $Receipt.Evidence -Case $Plan[$Index] -Inputs $Ledger.Inputs
                         if ($Slot.DirectFailures -ne @($Receipt.Evidence.Rows | Where-Object Failure).Count) { throw 'Wrong direct failures.' }
                         if ($StatusFromReceipt -cne $Slot.Status) { throw 'Unverified worker verdict.' }
-                        $Rows.Add("$($Slot.Key)|$Digest")
                     } elseif ($Slot.Status -cnotin 'unfinished','transport','timeout' -or (Test-Path -LiteralPath $File)) {
                         throw 'Missing or unbound worker.'
                     }
@@ -275,9 +288,16 @@ function Get-DLLPickleDiagnosticStatus {
     }
     $Steps.Add('final')
     $Phases.Add('complete')
-    if (($Phases -join '|') -cne ($Result.Phases -join '|') -or ($Steps -join '|') -cne ($Result.Transitions.Step -join '|') -or
+    if ($Phases.Count -ne $Result.Phases.Count -or $Steps.Count -ne $Result.Transitions.Count -or
         $Commands.Count -ne $Result.Commands.Count -or ($Case.Preload -and (!$Result.Preloaded.Count -or $Result.FailedImports.Count))) {
         throw 'Incomplete phase coverage.'
+    }
+    for ($Index = 0; $Index -lt $Phases.Count; $Index++) {
+        if ($Result.Phases[$Index] -isnot [string] -or $Result.Phases[$Index] -cne $Phases[$Index]) { throw 'Unexpected phase.' }
+    }
+    for ($Index = 0; $Index -lt $Steps.Count; $Index++) {
+        $Actual = $Result.Transitions[$Index].Step
+        if ($Actual -isnot [string] -or $Actual -cne $Steps[$Index]) { throw 'Unexpected transition.' }
     }
     for ($Index = 0; $Index -lt $Commands.Count; $Index++) {
         $Module = $Commands[$Index]
@@ -300,7 +320,7 @@ function Get-DLLPickleDiagnosticStatus {
         }
         return 'observed'
     }
-    Assert-DLLPickleWalk $Result $Case $Runtime
+    Assert-DLLPickleWalk -Result $Result -Case $Case -Runtime $Runtime
     Assert-DLLPickleDirectShape $Result $Case $Runtime
     foreach ($Row in $Result.Rows) {
         if ($Row.Failure) { continue }

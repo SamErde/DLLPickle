@@ -15,7 +15,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/DLLPickle.Collection.ps1"
-$Workspace = [IO.Directory]::CreateTempSubdirectory('dp-binding-').FullName
 $Pins = Get-DLLPickleConsumerFixture
 $Ledger = $null
 $null = New-Item -ItemType Directory -Path (Split-Path $OutputPath -Parent) -Force
@@ -23,6 +22,7 @@ $Live = @{}
 foreach ($Module in $Inventory.Modules) {
     $Live[$Module.Name] = $Module
 }
+$Workspace = [IO.Directory]::CreateTempSubdirectory('dp-binding-').FullName
 try {
     if (Test-Path -LiteralPath $OutputPath) {
         $Ledger = Read-DLLPickleReceipt $OutputPath
@@ -80,7 +80,7 @@ try {
         HostTree = Get-DLLPickleModuleDigest (Split-Path $PowerShellExecutable)
         Executable = (Get-FileHash $PowerShellExecutable).Hash
         Inventory = Get-DLLPickleConsumerDigest $Inventory
-        Live = $LiveInputs; Fixtures = $Pins
+        Live = $LiveInputs; Fixtures = $Pins; GalleryDependencies = Get-DLLPickleGalleryDependency
     }
     $Ledger.Inputs = $Inputs
     $Ledger.Source = Get-DLLPickleConsumerDigest $Inputs

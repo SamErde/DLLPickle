@@ -237,7 +237,7 @@ function Get-DLLPickleScenarioFingerprint {
         [AllowEmptyCollection()]
         [object[]]$Scenario,
 
-        [ValidatePattern('^[0-9a-f]{64}$')]
+        [ValidatePattern('\A(?-i:[0-9a-f]{64})\z')]
         [string]$ConsumerDigest
     )
 
