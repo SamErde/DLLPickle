@@ -1,3 +1,20 @@
+function ConvertTo-DLLPickleReleaseUtc {
+    <#
+    .SYNOPSIS
+        Require a calendar date, time and explicit zone, including on replay.
+    #>
+    param($Value)
+
+    # ConvertFrom-Json can already have parsed an ISO timestamp.
+    if ($Value -is [datetime] -and $Value.Kind -ne [DateTimeKind]::Unspecified) {
+        return $Value.ToUniversalTime()
+    }
+    if ($Value -isnot [string] -or $Value -cnotmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?(?:Z|[+-]\d\d:\d\d)$') {
+        throw 'Expected a complete ISO release timestamp.'
+    }
+    return [datetimeoffset]::Parse($Value, [cultureinfo]::InvariantCulture).UtcDateTime
+}
+
 function Get-DLLPickleStableFingerprint {
     [CmdletBinding()]
     [OutputType([string])]
@@ -96,8 +113,8 @@ function Get-DLLPickleSupportReport {
     $DeclaredLines = @($TestMatrix.profiles | ForEach-Object { '{0}.{1}' -f $_.powerShellMajor, $_.powerShellMinor })
     # A partial source cannot prove that a line is absent. Keep positive observations
     # visible and surface transport failures separately from missing product rows.
-    $LifecycleUnavailable = 'NoLifecycleRows' -in $Observations.Issues
-    $ReleaseUnavailable = 'ReleaseSourceUnavailable' -in $Observations.Issues -or 'NoStableReleases' -in $Observations.Issues
+    $LifecycleUnavailable = @($Findings -match '^(NoLifecycleRows|LifecycleSourceUnavailable|MalformedLifecycleRow|DuplicateLifecycle)').Count -gt 0
+    $ReleaseUnavailable = @($Findings -match '^(ReleaseSourceUnavailable|NoStableReleases|ReleasePaginationIncomplete|InvalidReleaseMetadata|InvalidStableTag)').Count -gt 0
     $Latest = @(
         foreach ($Group in $StableReleases | Group-Object ReleaseLine) {
             $Group.Group | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
@@ -133,7 +150,7 @@ function Get-DLLPickleSupportReport {
             }
             $NewestRelease = $Latest | Where-Object ReleaseLine -EQ $ReleaseLine
             if (!$NewestRelease) { continue }
-            if ([version]$NewestRelease.Version -lt [version]$Pin) { $Findings.Add("RegressedRelease|$Pin") }
+            if (!$ReleaseUnavailable -and [version]$NewestRelease.Version -lt [version]$Pin) { $Findings.Add("RegressedRelease|$Pin") }
             if ([version]$NewestRelease.Version -le [version]$Pin) { continue }
             $ArchiveCandidates = @(Get-DLLPickleReleaseArchive -Release $NewestRelease -Matrix $TestMatrix -Pin $Pin)
             if (@($ArchiveCandidates | Where-Object { !$_.Complete }).Count) {
@@ -155,14 +172,15 @@ function Get-DLLPickleSupportReport {
             $Line = $Release.ReleaseLine
             if ($Line -in $DeclaredLines) { continue }
             $Lifecycle = $LiveLifecycleRows | Where-Object ReleaseLine -EQ $Line
+            if (!$Lifecycle -and $LifecycleUnavailable) { continue }
             if ($Lifecycle -and $Lifecycle.EndDate -lt $AsOfPacificDate.ToString('yyyy-MM-dd')) {
                 $First = $StableReleases | Where-Object ReleaseLine -EQ $Line | Sort-Object PublishedAt | Select-Object -First 1
                 $FirstUtc = ([datetimeoffset]$First.PublishedAt).UtcDateTime
                 $FirstDate = [TimeZoneInfo]::ConvertTimeFromUtc($FirstUtc, $PacificTimeZone).ToString('yyyy-MM-dd')
-                if ($FirstDate -le $Lifecycle.EndDate) { continue }
+                if ($ReleaseUnavailable -or $FirstDate -le $Lifecycle.EndDate) { continue }
                 $Findings.Add("GaAfterLifecycleEnd|$Line|$FirstDate|$($Lifecycle.EndDate)")
             }
-            if (!$Lifecycle -and !$LifecycleUnavailable) { $Findings.Add("GaWithoutLifecycle|$Line") }
+            if (!$Lifecycle) { $Findings.Add("GaWithoutLifecycle|$Line") }
             [pscustomobject]@{
                 ReleaseLine = $Line
                 LatestVersion = $Release.Version
@@ -288,13 +306,13 @@ function Assert-DLLPickleSupportReport {
         $InputData.Releases -isnot [array] -or $InputData.LifecycleRows -isnot [array]) {
         throw 'Expected schema 2 live discovery evidence with independent release and lifecycle coverage.'
     }
-    $Observed = ([datetimeoffset]$InputData.AsOfUtc).UtcDateTime
+    $Observed = ConvertTo-DLLPickleReleaseUtc $InputData.AsOfUtc
     $Age = ($AsOfUtc.ToUniversalTime() - $Observed).TotalDays
     $Matrix = Get-Content -LiteralPath $TestMatrixPath -Raw | ConvertFrom-Json
     if ($Age -lt 0 -or $Age -gt $Matrix.evidenceFreshnessDays) { throw 'Future or stale support-update observations.' }
     foreach ($Release in $InputData.Releases) {
         if ($Release.Version -isnot [string] -or $Release.ReleaseLine -isnot [string] -or $Release.Version -notmatch '^\d+\.\d+\.\d+$' -or ([version]$Release.Version).ToString(2) -ne $Release.ReleaseLine -or
-            !$Release.PublishedAt -or ([datetimeoffset]$Release.PublishedAt).UtcDateTime -gt $Observed) {
+            !$Release.PublishedAt -or (ConvertTo-DLLPickleReleaseUtc $Release.PublishedAt) -gt $Observed) {
             throw 'Invalid release observation.'
         }
     }

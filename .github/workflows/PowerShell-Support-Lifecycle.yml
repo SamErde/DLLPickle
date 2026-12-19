@@ -283,14 +283,30 @@ jobs:
           }
 
           $BranchName = "automation/powershell-patch-$($Fingerprint.Substring(0, 16))"
-          $ExistingPullRequests = @(gh pr list --state all --head $BranchName --limit 10 --json number,state,url,body | ConvertFrom-Json)
+          # Each SHA check is best effort. The subsequent API write has no atomic base guard.
+          function Assert-CurrentMain {
+              $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
+              if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
+          }
+          # Include retry branches in deduplication, even after a draft has closed.
+          $Pulls = gh api --paginate "repos/$env:GITHUB_REPOSITORY/pulls?state=all&base=main&per_page=100" --jq '.[] | [.head.repo.full_name, .head.ref, .html_url] | @tsv'
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to query existing PowerShell servicing pull requests.'
           }
+          $ExistingPullRequests = @($Pulls | Where-Object {
+              $Repo, $Head, $Url = $_ -split [char]9
+              $Repo -eq $env:GITHUB_REPOSITORY -and ($Head -eq $BranchName -or $Head -like "$BranchName-retry-*")
+          })
           if ($ExistingPullRequests.Count -gt 0) {
-              "Fingerprint already published as $($ExistingPullRequests[0].url); no duplicate pull request created." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+              "Fingerprint already published as $(($ExistingPullRequests[0] -split [char]9)[2]); no duplicate pull request created." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
               exit 0
           }
+
+          # A prior push may have succeeded before draft creation failed.
+          # Leave that branch intact and publish only the freshly validated tree.
+          $Remote = git ls-remote --heads origin "refs/heads/$BranchName"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to check the servicing branch.' }
+          if ($Remote) { $BranchName = "$BranchName-retry-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" }
 
           Copy-Item -LiteralPath (Join-Path $ProposalRoot 'powershell-test-matrix.json') -Destination './build/powershell-test-matrix.json'
           foreach ($GeneratedDocument in @(Get-ChildItem -LiteralPath (Join-Path $ProposalRoot 'generated-docs') -File)) {
@@ -300,6 +316,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c $BranchName
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to create a fresh servicing branch.' }
           git add -- build/powershell-test-matrix.json docs/generated/Support-Matrix.md docs/generated/Compatibility-Evidence.md
           if ($LASTEXITCODE -ne 0) { throw 'Unable to stage the verified proposal.' }
           $Paths = @(git diff --cached --name-only)
@@ -315,8 +332,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to commit the validated PowerShell servicing proposal.'
           }
-          $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
-          if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
+          Assert-CurrentMain
           git push --set-upstream origin $BranchName
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to publish the validated PowerShell servicing branch.'
@@ -340,6 +356,7 @@ jobs:
               [string]$Report.PatchProposalMarker
           ) -join [System.Environment]::NewLine
           $Arguments = @('pr', 'create', '--draft', '--title', $Title, '--body', $Body, '--base', 'main', '--head', $BranchName)
+          Assert-CurrentMain
           & gh @Arguments
           if ($LASTEXITCODE -ne 0) {
               throw 'Failed to open the validated PowerShell servicing pull request.'
@@ -377,8 +394,11 @@ jobs:
               throw 'The support-contract report did not contain a stable SHA-256 publication fingerprint.'
           }
 
-          $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
-          if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
+          # Each SHA check is best effort. The subsequent API write has no atomic base guard.
+          function Assert-CurrentMain {
+              $Main = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq '.sha'
+              if ($LASTEXITCODE -ne 0 -or $Main -ne $env:GITHUB_SHA) { throw 'Refusing to publish from stale main.' }
+          }
           $Title = 'PowerShell support-contract review required'
           $Body = @(
               'Automated lifecycle discovery found a support-contract decision that must not be applied without maintainer review.'
@@ -422,12 +442,15 @@ jobs:
               Write-Host "Support-contract fingerprint $Fingerprint is already reported; suppressing a duplicate comment."
           } elseif ($ExistingIssue) {
               if ([string]$ExistingIssue.state -eq 'CLOSED') {
+                  Assert-CurrentMain
                   gh issue reopen $ExistingIssue.number
                   if ($LASTEXITCODE -ne 0) { throw 'Failed to reopen the support-contract issue for a new finding.' }
               }
+              Assert-CurrentMain
               gh issue comment $ExistingIssue.number --body $Body
               if ($LASTEXITCODE -ne 0) { throw 'Failed to publish the new support-contract finding.' }
           } else {
+              Assert-CurrentMain
               gh issue create --title $Title --body $Body
               if ($LASTEXITCODE -ne 0) { throw 'Failed to open the support-contract review issue.' }
           }
@@ -446,7 +469,10 @@ jobs:
           DISCOVERY_RESULT: ${{ needs.discover.result }}
           LIFECYCLE_POLICY_CURRENT: ${{ needs.discover.outputs.policy_current }}
         run: |
-          if ($env:DISCOVERY_RESULT -ne 'success' -or $env:LIFECYCLE_POLICY_CURRENT -ne 'true') {
-              throw 'The declared runtime lifecycle policy is expired, stale, or otherwise not current. Discovery evidence and any support-contract finding were published before this gate failed.'
+          if ($env:DISCOVERY_RESULT -ne 'success') {
+              throw 'Discovery failed or was cancelled. Check the discovery log for available evidence.'
+          }
+          if ($env:LIFECYCLE_POLICY_CURRENT -ne 'true') {
+              throw 'Lifecycle policy requires review. Check the discovery summary and policy step for details.'
           }
           Write-Host 'The declared runtime lifecycle policy is current.'

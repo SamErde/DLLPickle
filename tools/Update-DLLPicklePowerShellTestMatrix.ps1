@@ -149,9 +149,10 @@ foreach ($PatchUpdate in $PatchUpdates) {
 }
 
 $Matrix | Add-Member -NotePropertyName candidateValidationPending -NotePropertyValue $true
+# Hash exactly the bytes written at preparation, regardless of the host's newline.
+$CandidateJson = ($Matrix | ConvertTo-Json -Depth 30).ReplaceLineEndings([string][char]10) + [char]10
+$CandidateBytes = [Text.Encoding]::UTF8.GetBytes($CandidateJson)
 if (!$IsPreparation) {
-    # Reproduce the exact UTF-8 file provisioned in this run, including its final newline.
-    $CandidateBytes = [Text.Encoding]::UTF8.GetBytes(($Matrix | ConvertTo-Json -Depth 30) + [Environment]::NewLine)
     $CandidateHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($CandidateBytes))
     if ($IdentityRecords.Count -ne ($Matrix.profiles.Count * $Matrix.lanes.Count)) {
         throw 'Finalization requires exactly one runtime identity for every profile and lane.'
@@ -196,7 +197,11 @@ $OutputDirectory = Split-Path -Path $OutputPath -Parent
 if ($OutputDirectory -and -not (Test-Path -LiteralPath $OutputDirectory -PathType Container)) {
     $null = New-Item -Path $OutputDirectory -ItemType Directory -Force
 }
-$Matrix | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+if ($IsPreparation) {
+    [IO.File]::WriteAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath), $CandidateBytes)
+} else {
+    $Matrix | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $OutputPath -Encoding UTF8
+}
 
 [PSCustomObject]@{
     Mode = if ($IsPreparation) { 'CandidatePreparation' } else { 'VerifiedProposal' }

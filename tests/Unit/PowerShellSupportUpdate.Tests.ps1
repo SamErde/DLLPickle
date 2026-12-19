@@ -153,6 +153,10 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
 
         $IdentityDirectory = Join-Path $TestDrive 'identities'
         $null = New-Item -Path $IdentityDirectory -ItemType Directory
+        $CandidateText = [IO.File]::ReadAllText($CandidatePath)
+        $CandidateText.Contains([char]13) | Should -BeFalse
+        $CandidateText.EndsWith([string][char]10) | Should -BeTrue
+        [IO.File]::ReadAllBytes($CandidatePath)[0] | Should -Be 123
         $CandidateHash = (Get-FileHash $CandidatePath).Hash
         foreach ($Archive in $PreparedMatrix.archiveAssets) {
             $RuntimeProfile = $PreparedMatrix.profiles | Where-Object powerShellVersion -EQ $Archive.powerShellVersion
@@ -438,6 +442,8 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
         @{ Case = 'bad hash'; Reason = 'IncompleteArchives|7.5.10' }
         @{ Case = 'empty assets'; Reason = 'IncompleteArchives|7.5.10' }
         @{ Case = 'duplicate assets'; Reason = 'IncompleteArchives|7.5.10' }
+        @{ Case = 'time only release'; Reason = 'InvalidReleaseMetadata' }
+        @{ Case = 'time only lifecycle'; Reason = 'MalformedLifecycleRow|7.4' }
         @{ Case = 'bad dates'; Reason = 'MalformedLifecycleRow|7.4' }
         @{ Case = 'missing feed'; Reason = 'LifecycleSourceUnavailable' }
         @{ Case = 'invalid feed'; Reason = 'ReleaseSourceUnavailable' }
@@ -455,6 +461,8 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
             'bad hash' { $Next.assets[0].digest = 'sha256:bad' }
             'empty assets' { $Next.assets = @() }
             'duplicate assets' { $Next.assets += $Next.assets[0] }
+            'time only release' { $Next.published_at = '00:00' }
+            'time only lifecycle' { (Get-Content $Fixture.LifecyclePath -Raw).Replace('11/16/2023 8:00:00 AM','00:00') | Set-Content $Fixture.LifecyclePath }
             'bad dates' { (Get-Content $Fixture.LifecyclePath -Raw).Replace('11/16/2023','bad') | Set-Content $Fixture.LifecyclePath }
             'missing feed' { Remove-Item -LiteralPath $Fixture.LifecyclePath }
         }
@@ -509,6 +517,26 @@ Describe 'PowerShell support update discovery' -Tag 'Unit' {
         $Partial = & $script:DiscoveryPath @Params
         $Partial.Findings | Should -Contain 'ReleaseSourceUnavailable'
         $Partial.MatrixOnlyUpdateAvailable | Should -BeFalse
+    }
+
+    It 'retains source observations without inventing absences on incomplete feeds' {
+        . (Join-Path (Split-Path $script:DiscoveryPath) 'DLLPickle.PowerShellSupportPolicy.ps1')
+        . (Join-Path (Split-Path $script:DiscoveryPath) 'DLLPickle.PowerShellSupportReport.ps1')
+        $Fixture = Get-SupportUpdateFixture -Root $TestDrive -ReleaseVersions @('7.2.1','7.4.17','7.7.0')
+        Remove-Item -LiteralPath $Fixture.LifecyclePath
+        $Report = & $script:DiscoveryPath -TestMatrixPath $Fixture.MatrixPath -ReleaseDataPath $Fixture.ReleasePath -LifecycleDataPath $Fixture.LifecyclePath -OutputPath (Join-Path $TestDrive 'outage.json') -AsOfUtc '2026-08-08T00:00:00Z'
+        $Report.Findings | Should -Contain 'LifecycleSourceUnavailable'
+        $Report.NewLines | Should -BeNullOrEmpty
+        $Report.Observations.Releases.ReleaseLine | Should -Contain '7.7'
+        $Report.Observations.Releases.ReleaseLine | Should -Contain '7.2'
+        $InputData = $Report.Observations
+        $InputData.Releases = @($InputData.Releases | Where-Object Version -EQ '7.4.17')
+        $InputData.Issues += 'ReleasePaginationIncomplete'
+        $Partial = Get-DLLPickleSupportReport -Observations $InputData -TestMatrixPath $Fixture.MatrixPath
+        $Partial.Findings | Should -Contain 'ReleasePaginationIncomplete'
+        @($Partial.Findings -match 'MissingStableRelease|MissingOrAmbiguousPin|RegressedRelease') | Should -HaveCount 0
+        $Partial.MatrixOnlyUpdateAvailable | Should -BeFalse
+        $Partial.SupportContractReviewRequired | Should -BeTrue
     }
 
     It 'keeps a missing intermediate GA visible while excluding known retired history' {

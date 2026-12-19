@@ -14,12 +14,13 @@
     Path to the non-shipped exact test matrix.
 
 .PARAMETER LifecycleEvidencePath
-    Optional current support-update discovery report. When supplied, the report
-    must describe a release-current support contract, and its generation time is
-    used instead of the committed matrix timestamp for evidence freshness.
+    Optional schema 2 report from live discovery. Both modes reject stale or
+    inconsistent observations. Scheduled mode allows clean servicing proposals.
+    Release mode also rejects outstanding servicing patches.
 
 .PARAMETER Mode
-    Release fails closed. Scheduled emits warnings before retirement and for stale evidence.
+    Without a live report, Scheduled warns when the committed matrix timestamp
+    is stale. Release rejects stale evidence. Both enforce retirement policy.
 
 .PARAMETER AsOfUtc
     UTC timestamp used for deterministic lifecycle evaluation.

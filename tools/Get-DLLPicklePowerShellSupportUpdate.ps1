@@ -143,8 +143,7 @@ $StableReleases = @(
             $Version = [version]$Matches[1]
             if ($Version.Major -lt 7) { continue }
             $Line = $Version.ToString(2)
-            if (!$Release.published_at -or ($Release.published_at -isnot [datetime] -and $Release.published_at -isnot [string])) { throw 'Missing timestamp.' }
-            $Published = ([datetimeoffset]$Release.published_at).UtcDateTime
+            $Published = ConvertTo-DLLPickleReleaseUtc $Release.published_at
             if ($Published -gt $AsOfUtc.ToUniversalTime()) { continue }
             $Assets = @(
                 foreach ($Asset in $Release.assets) {
@@ -197,7 +196,7 @@ $LiveLifecycleRows = @(
             if ([version]$Line -lt [version]'7.0') { continue }
             if ($DateMatches.Count -ne 2) { throw 'Expected two dates.' }
             $Dates = foreach ($MatchDate in $DateMatches) {
-                $Utc = [datetime]::Parse($MatchDate.Groups['date'].Value, [cultureinfo]::InvariantCulture, 'AssumeUniversal,AdjustToUniversal')
+                $Utc = [datetime]::ParseExact($MatchDate.Groups['date'].Value, 'M/d/yyyy h:mm:ss tt', [cultureinfo]::InvariantCulture, 'AssumeUniversal,AdjustToUniversal')
                 [TimeZoneInfo]::ConvertTimeFromUtc($Utc, $PacificTimeZone).ToString('yyyy-MM-dd')
             }
             if ($Dates[1] -lt $Dates[0]) { throw 'Inverted lifecycle.' }
