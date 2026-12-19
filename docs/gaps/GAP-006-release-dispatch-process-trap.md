@@ -23,7 +23,7 @@ resolved_on: 2026-06-26
 
 ## Status
 
-**Current status:** Resolved.
+**Current status:** Resolved. During the [#373 hold](../Architecture.md#81-release-sequence), do not dispatch or rerun the legacy publisher. The original dispatch procedure below is historical.
 
 ## Problem
 
