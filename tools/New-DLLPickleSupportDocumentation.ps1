@@ -114,8 +114,6 @@ foreach ($RuntimeProfile in @($DependencyPolicy.runtimeProfiles)) {
         $PlatformBaseline = $RuntimeProfile.baselines.$Platform
         $Verdict = if ($PlatformBaseline) { [string]$PlatformBaseline.status } else { 'missing-baseline' }
         $Evidence = $null
-        $EvidenceDate = $VerifiedDate
-        $RunReference = 'not-run'
         if ($Verdict -eq 'accepted') {
             if ([string]::IsNullOrWhiteSpace([string]$PlatformBaseline.evidencePath) -or
                 [string]::IsNullOrWhiteSpace([string]$PlatformBaseline.evidenceFingerprint)) {
@@ -172,7 +170,7 @@ foreach ($RuntimeProfile in @($DependencyPolicy.runtimeProfiles)) {
                 }
                 $EvidenceRow = '| {0} | {1} | {2} | `{3}` | {4} | {5} | {6} | **{7}** | {8} | {9} |' -f $Module.name, $EvidenceModule.version, $RuntimeProfile.powerShellLine, $RuntimeProfile.targetFramework, $Platform, $SelectedAssetText, $AssemblyResultText, $Verdict, $EvidenceDate, $RunReference
             } else {
-                $EvidenceRow = '| {0} | pending exact-profile inventory | {1} | `{2}` | {3} | pending CI artifact | pending hash and ALC | **{4}** | {5} | not-run |' -f $Module.name, $RuntimeProfile.powerShellLine, $RuntimeProfile.targetFramework, $Platform, $Verdict, $VerifiedDate
+                $EvidenceRow = '| {0} | pending exact-profile inventory | {1} | `{2}` | {3} | pending CI artifact | pending hash and ALC | **{4}** | - | not-run |' -f $Module.name, $RuntimeProfile.powerShellLine, $RuntimeProfile.targetFramework, $Platform, $Verdict
             }
             $EvidenceLines.Add($EvidenceRow)
         }

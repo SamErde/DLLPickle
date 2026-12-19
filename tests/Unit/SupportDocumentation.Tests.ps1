@@ -150,6 +150,26 @@ Describe 'Generated support documentation' -Tag 'Unit' {
         $Compatibility | Should -Match '\| 2026-08-10 \| \[12345\]'
     }
 
+    It 'leaves evidence dates empty for pending and missing baselines' {
+        $PolicyPath = Join-Path $TestDrive 'uncaptured.json'
+        @{
+            monitoredModules = @(@{ name = 'Synthetic.One'; authenticatedReadOnlyProbeCommand = 'Get-SyntheticReadOnly' })
+            runtimeProfiles = @(
+                @{
+                    powerShellLine = '7.6'
+                    targetFramework = 'net10.0'
+                    platforms = @('windows', 'linux')
+                    baselines = @{ windows = @{ status = 'pending' } }
+                }
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content $PolicyPath
+
+        $null = & $script:GeneratorPath -DependencyPolicyPath $PolicyPath -OutputDirectory $TestDrive
+        $Compatibility = Get-Content (Join-Path $TestDrive 'Compatibility-Evidence.md') -Raw
+        $Compatibility | Should -Match '\*\*pending\*\* \| - \| not-run \|'
+        $Compatibility | Should -Match '\*\*missing-baseline\*\* \| - \| not-run \|'
+    }
+
     It 'keeps the primary documentation linked to the generated support contract' {
         Get-Content -LiteralPath $script:ReadmePath -Raw | Should -Match 'generated/Support-Matrix\.md'
         Get-Content -LiteralPath $script:ArchitecturePath -Raw | Should -Match 'generated/Support-Matrix\.md'
