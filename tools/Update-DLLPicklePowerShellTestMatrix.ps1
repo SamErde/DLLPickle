@@ -3,12 +3,16 @@
 Builds a validated exact-patch matrix proposal from support-update discovery evidence.
 
 .DESCRIPTION
-Preparation mode writes a non-authoritative candidate matrix used only to provision
-checksum-verified official archives. The exact bundled .NET patch is marked pending
-until those archives report their runtime identities. Finalization requires one
-runtime identity for every declared operating-system lane of every patch update,
-proves the identities agree on the bundled .NET runtime, and writes the reviewable
-matrix proposal.
+Use a current live patch-only report. -PrepareCandidate writes a pending matrix
+for archive verification only. Updated lines have no verified .NET patch yet.
+
+To finalize, pass the same report and original matrix with -RuntimeIdentityPath.
+Supply one DirectArchive identity per profile and lane, including unchanged lines
+(currently three PowerShell versions across Windows, Linux and macOS x64, nine
+receipts even for one patch). Each must match the exact candidate bytes
+(CandidateSha256), official archive digest (ArchiveSha256), PowerShell version,
+platform, architecture, TFM and CLR major. All lanes for a version must agree on
+the .NET patch and preserve any existing pin. The result is a review proposal.
 
 This command only writes local files. It never commits, pushes, opens a pull request,
 or modifies an issue.

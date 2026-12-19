@@ -5,28 +5,35 @@
 
 ## 1. What DLLPickle does
 
-A single PowerShell process can load only one assembly of a given identity at a time. When several Microsoft service modules each bundle a different version of the same dependency DLL, the first one loaded "wins" and the others can fail with type-load or missing-method errors. DLLPickle **preloads a curated set of identity-stack assemblies into the default `AssemblyLoadContext` (ALC) before those modules load**, so default-ALC consumers share one coherent version.
+A single assembly load context can load only one version per simple assembly name. When several Microsoft service modules each bundle a different version of the same dependency DLL, the first one loaded "wins" and the others can fail with type-load or missing-method errors. DLLPickle **preloads a curated set of identity-stack assemblies into the default `AssemblyLoadContext` (ALC) before those modules load**, so default-ALC consumers share one coherent version.
 
 ### 1.1 Two tiers of functionality (and two different scopes)
 
-DLLPickle ships two distinct kinds of capability, and they have **different runtime requirements**. Keeping them separate is a load-bearing design decision — conflating them is the most common way to misread the platform-support contract.
+This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. Both manifests require Core 7.4 or later. Import exposes commands and can check for updates. Preload requires a separate call. Proposed 3.0.0 changes remain unqualified.
 
 | Tier | Functions | Runtime requirement | What it does |
 | --- | --- | --- | --- |
 | **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPBaseProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then loads it into the default ALC so later module loads reuse one coherent version. |
-| **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, `Get-ModulesWithDependency`, `Get-ModulesWithVersionSortedIdentityClient`, `Test-DPLibraryConflict` (plus `Get-DPConfig`/`Set-DPConfig`) | **Cross-edition by design.** Deliberately also inspects Windows PowerShell module roots, including `Documents\WindowsPowerShell\Modules`; the all-users WinPS root is auto-seeded only when actually running on 5.1. | Reports which installed module ships the newest identity DLL, so a user can decide which service to connect to first. |
-
-The inspection tier exists to serve the project charter even for environments the preloader cannot reach: a **Windows PowerShell 5.1** user who hits the same version-conflict problem can run the inspection helpers to discover which module to load first and apply that **manual** "first-one-wins" workaround. See §1.2 for the precise platform-support contract.
+| **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, `Get-ModulesWithDependency`, `Get-ModulesWithVersionSortedIdentityClient`, `Test-DPLibraryConflict` (plus `Get-DPConfig`/`Set-DPConfig`) | PowerShell Core. See [Troubleshooting](Troubleshooting.md) for examples. | Inspect files, resource metadata or session state and manage configuration independently of preload. |
 
 ### 1.2 Platform-support contract (decisions 1 & 2)
+
+**Assessment on 19 December 2026 UTC.** The [Microsoft lifecycle table](https://learn.microsoft.com/en-us/lifecycle/products/powershell) and [stable releases](https://github.com/PowerShell/PowerShell/releases) yielded the following results. The October snapshot exceeds the general 30-day freshness window. Run discovery again before making a release decision.
+
+| Line | Live assessment | Consequence |
+| --- | --- | --- |
+| 7.4 | CompatibilityHoldover | Microsoft support ended after 10 November Pacific. The separate 90-day hosted evidence window for Azure Functions Linux Consumption and Azure Automation runs through 2027-01-16 03:03:34 UTC unless earlier review is triggered. |
+| 7.5 | Expired | The same November end date passed without a holdover. Release is blocked. |
+| 7.6 | Supported | New servicing patches were available on all three declared lines. The matrix needs review. |
+| 7.7 | GA without lifecycle row | End date unknown. No loader mapping or exception. |
 
 - **The automated preloader supports exactly the declared PowerShell/CLR profiles, not a floating “7.4 or later” range.** `src/DLLPickle/SupportedRuntimeProfiles.json` is the shipped behavior map; `build/powershell-test-matrix.json` supplies exact servicing patches and lifecycle evidence for CI. The project targets `net8.0;net9.0;net10.0`, and `Get-DPRuntimeProfile` requires the PowerShell minor, CLR major, and target framework to agree before `Import-DPLibrary` loads the matching `bin/<tfm>` directory. Unknown, duplicate, malformed, or mismatched profiles fail closed.
 - **Discovery starts a review.** The [lifecycle workflow](https://github.com/SamErde/DLLPickle/blob/main/.github/workflows/PowerShell-Support-Lifecycle.yml) compares published stable [PowerShell releases](https://github.com/PowerShell/PowerShell/releases) with the [Microsoft lifecycle table](https://learn.microsoft.com/en-us/lifecycle/products/powershell) by major and minor. A missing lifecycle row leaves the end date unknown. A stable tag alone grants no support. Review the schema 2 report's findings, including missing pins, date disagreements and incomplete inputs. Reconcile them against fresh official sources before acting. Fixture replays and historical reports cannot authorize a release.
 - **Servicing stays within declared lines.** A clean update requires official archive checksums and matching runtime records for every cell, including unchanged profiles. Only a schedule or an explicitly publishing run on current main can open a fingerprinted draft or update the review issue. Other runs produce evidence only. Approve refreshed compatibility evidence separately. A tested patch is distinct from a required minimum.
 - **Retirement review starts 90 days before the published end.** The last Pacific lifecycle day is inclusive. Unreviewed retirements, expired lines and stale hosted-service evidence block publication. A time-bounded hosted holdover requires current official evidence and remains distinct from Microsoft support. General evidence freshness and the hosted-service review window are independent. No discovery job changes the shipped support map.
 - **Windows PowerShell 5.1 / .NET Framework 4.8 is not a supported runtime for the preloader, by design.** The whole self-isolation reasoning in §2 depends on `AssemblyLoadContext`, which does not exist on .NET Framework 4.8. The module manifest is `Core`-only, so DLLPickle is not intended to be *imported and run* under Windows PowerShell 5.1.
-- **The inspection/diagnostic tier is deliberately cross-edition.** Its functions are written to run on both editions and to scan the **Windows PowerShell module roots** that the current session can identify (for example `Documents\WindowsPowerShell\Modules`, plus the all-users WinPS root when actually running on 5.1) as well as the PowerShell 7 roots. This is intentional: a 5.1 user who needs a *manual* solution to the version-conflict problem can use these helpers to identify which module to connect to first. The supported way to do this today is to run the helpers **from a declared supported PowerShell session** while they inspect a machine's installed modules, understanding that the all-users WinPS root is only auto-seeded when the helper itself runs on 5.1 (see the §10 note on the manifest edition declaration).
-- **Multi-targeting is a shipped isolation boundary.** `net8.0`, `net9.0`, and `net10.0` have separate physical payload directories even when individual files currently hash identically. The package-composition gate rejects missing or extra profile directories and verifies that optional CI provisioning tooling is absent.
+- **Inspection scope.** `Find-DLLInPSModulePath` enumerates valid `PSModulePath` directories or explicit `-Path` values. Known Windows PowerShell roots help classify scope. Candidate helpers search `PSModulePath`, `Get-ModulesWithDependency` relies on PSResourceGet file metadata, and `Test-DPLibraryConflict` checks the session.
+- **Development builds isolate bundles.** `net8.0`, `net9.0`, and `net10.0` have separate physical payload directories even when individual files currently hash identically. The package-composition gate rejects missing or extra profile directories and verifies that optional CI provisioning tooling is absent.
 
 ## 2. The runtime model that drives every decision (read this first)
 
@@ -118,37 +125,34 @@ Every tracked assembly is classified into exactly one of:
 
 ## 7. Validation gates
 
-- **Unit + analyzer:** `tools/Invoke-DLLPickleBuild.ps1 -Task Analyze,Test` imports the exact pinned tool versions in a fresh no-profile process. Must be green.
-- **Issue reproduction + composition:** `Invoke-Build -Task IssueReproTest` (synthetic modules; deterministic).
+- **Unit + analyzer:** `pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task TestLocal` imports the exact pinned tool versions in a fresh no-profile process. Must be green.
+- **Issue reproduction.** `pwsh -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task IssueReproTest` prepares the module and runs integration tests. Live repros are excluded by default.
+- **Package composition.** After successful preparation, run `pwsh -NoProfile -NonInteractive -File ./tools/Test-DLLPicklePackageArtifact.ps1 -Strict` separately.
 - **Runtime adjudication — deterministic no-auth tier:** nine exact stock-host cells (three PowerShell/.NET/TFM profiles × Windows/Linux/macOS), strict per-module ALC snapshots, both relevant import orders, structured runtime identity, and fail-closed profile/platform baselines.
-- **Runtime adjudication — authenticated read-only tier:** maintainer-approved credentials only. The exact unexecuted commands and status are generated in [Compatibility-Evidence.md](generated/Compatibility-Evidence.md); they are release gates and are never inferred from deterministic results. `Release-and-Publish` prefers a successful `Authenticated-Compatibility.yml` run for the exact reviewed candidate commit and one unexpired `authenticated-compatibility-evidence` artifact. Until that protected workflow and environment exist, a temporary manual record can authorize only release `3.0.0`, only for its exact bundle-source fingerprint, only after all fixed three-profile Windows read scenarios pass with zero writes, and for exactly 14 days from capture-session start. `Test-DLLPickleManualAuthenticatedEvidence.ps1` rejects any other release, bundle, profile set, skipped probe, expired record, missing maintainer acceptance, or credential-bearing evidence; absence of either valid route fails closed.
-- **Publish trigger:** `Release-and-Publish` publishes a merged PR only when it passes **both** the bundle-affecting **path gate** and the Conventional-Commit **version gate** — see §8.1 for the full contract (including how a Dependabot `deps:` commit maps to a **minor** release). CI-, policy-, docs-, test-, and tooling-only changes do **not** publish a new gallery version; `workflow_dispatch` is the deliberate-release escape hatch.
+- **Runtime adjudication — authenticated read-only tier:** maintainer-approved credentials only. The exact unexecuted commands and status are generated in [Compatibility-Evidence.md](generated/Compatibility-Evidence.md); they are release gates and are never inferred from deterministic results. See §8.1 for the two evidence routes.
+- **Release trigger:** A qualifying merged PR starts evaluation. See §8 for the release procedure.
 - **Dependency PRs (Dependabot):** the bumped *bundle* is validated by **Build Module** (locked restore, all TFMs, exact runtime matrix, composition, size, and issue-repro guards). The Upstream-Compatibility gate records profile-aware selected assets, hashes, ALCs, import orders, deterministic probes, and conflict fingerprints. A conditional TFM pin, policy/classification edit, or material size increase routes to maintainer review.
 
 ## 8. Release & dependency-update contract
 
-This section is the source of truth for **when a merged change publishes a new PowerShell Gallery version** (decision 3) and **how a tracked-dependency release is adjudicated, tested, and shipped** (decision 4). It documents the **intended contract**; where today's automation does not yet fully implement it, the delta is recorded in §10. No behavior here is changed by simply updating this document.
+### 8.1 Release sequence
 
-### 8.1 What publishes a new version (decision 3)
+Require real-environment authenticated sign-off **before merging bundle changes** (§9). For the 3.0.0 transition, obtain separate maintainer authorization for each exact RC or stable version **before** any public tag, GitHub Release or Gallery upload. A merge can start tagging automatically. Until publication is authorized, hold the merge unless a verified safeguard prevents publication. These are maintainer responsibilities. The [current workflow](https://github.com/SamErde/DLLPickle/blob/main/.github/workflows/Release-and-Publish.yml) does not implement an RC path or a separate human approval before tagging.
 
-The published artifact is the **module bundle**: the module source under `src/DLLPickle/**` and the bundled DLL set realized by `src/DLLPickle.Build/DLLPickle.csproj` + `packages.lock.json`. A change that alters that bundle should produce a new gallery version; CI-, policy-, docs-, test-, and tooling-only changes should not.
+1. **Trigger.** The closed-PR event targets `main` and filters on `src/DLLPickle/**`, `src/DLLPickle.Build/DLLPickle.csproj` or `src/DLLPickle.Build/packages.lock.json`. Release jobs require a merged PR or manual dispatch in the owner repository. Build scripts, policy, workflows, docs, tests and tools alone do not match. Dispatch bypasses the path filter.
+2. **Authenticate the candidate.** The gate checks out `main` and fixes the candidate SHA at checkout. If `Authenticated-Compatibility.yml` exists it requires a successful run for that SHA with exactly one unexpired `authenticated-compatibility-evidence` artifact. The release gate checks run and artifact metadata only. It blocks analysis if that match is missing. The protected workflow must validate the contents before upload. Only when the workflow file is absent can the [manual transition record](https://github.com/SamErde/DLLPickle/blob/main/build/authenticated-evidence/README.md) qualify. The manual validator checks the contents for maintainer acceptance, exact bundle fingerprint, all fixed read-only scenarios on the three pinned Windows profiles, zero writes, no credential material and a 14-day window from capture start. It permits only stable `3.0.0`.
+3. **Check release configuration and lifecycle.** Live `Get-DLLPicklePowerShellSupportUpdate.ps1 -RequireCurrent` precedes `Test-DLLPickleRuntimeProfilePolicy.ps1 -Mode Release` against the resulting report. New patches, expired lines or unresolved findings can stop the run before version selection. Inspect `artifacts/lifecycle/powershell-support-update.json` in `release-lifecycle-evidence` (upload attempted even on failure when available). Resolve findings and rerun with fresh evidence.
+4. **Select the version.** In `auto`, [Get-VersionBump.ps1](https://github.com/SamErde/DLLPickle/blob/main/.github/ci-scripts/Get-VersionBump.ps1) scans non-merge subjects since the highest matching version tag. The highest applicable bump wins across the range. A `docs:` subject alone contributes none. No qualifying change means no automatic release. An explicit dispatch bump overrides inference. The manual evidence version restriction applies either way.
+5. **Tag and build.** Push the annotated version tag on the selected SHA, then run Build Module, stamp the built manifest and revalidate the artifact. There is no version-bump commit to revert on `main`.
+6. **Publish.** Create the stable GitHub Release and upload its ZIP if the release is absent. The `psgallery` environment comes later. A successful lookup of an existing Gallery version skips publication. A lookup error can still lead to an upload attempt. Verify both destinations independently.
 
-`Release-and-Publish` auto-publishes a merged PR **only when both gates pass**:
+Automatic bump rules for step 4 follow. Minor and patch types also accept a parenthesized scope. The `major-release` marker can occur anywhere in a subject.
 
-1. **Path gate** — the merge touches a bundle-affecting path: `src/DLLPickle/**`, `src/DLLPickle.Build/DLLPickle.csproj`, or `src/DLLPickle.Build/packages.lock.json` (the workflow `paths:` filter).
-2. **Version gate** — `.github/ci-scripts/Get-VersionBump.ps1` finds a release-worthy Conventional Commit prefix among the commits since the last tag. Recognized prefixes:
-
-   | Bump | Prefixes |
-   | --- | --- |
-   | **major** | `BREAKING CHANGE:`, `breaking:`, `major-release` |
-   | **minor** | `feat:`, `minor:`, **`deps:`** (Dependabot's NuGet bumps — see §8.2) |
-   | **patch** | `fix:`, `perf:`, `refactor:`, `security:`, `chore:` |
-
-   Any other prefix (`docs:`, `style:`, `ci:`, …) yields `ShouldRelease = false` → **no publish**.
-
-Versioning is **tag-driven**: the in-source manifest stays at the `0.0.0` placeholder, the Git tag `vX.Y.Z` is the source of truth, and the real version is stamped into the built artifact at publish time. A failed publish rolls back by deleting the tag and release; `main` is never committed to. `workflow_dispatch` is the deliberate-release escape hatch (e.g. to ship a packaging-logic change that does not move a bundle path).
-
-> **Both gates matter for dependency PRs.** A Dependabot NuGet bump touches `DLLPickle.csproj` + `packages.lock.json` (path gate ✔) and its commit prefix is `deps:`, which `Get-VersionBump.ps1` recognizes as a **minor** release prefix (version gate ✔) — so an auto-merged minor/patch dependency bump publishes a **minor** module release. See §8.2 for the full lifecycle.
+| Bump | Subject patterns |
+| --- | --- |
+| **major** | `BREAKING CHANGE:`, `breaking:`, `major-release` |
+| **minor** | `feat:`, `minor:`, **`deps:`** (Dependabot's NuGet bumps — see §8.2) |
+| **patch** | `fix:`, `perf:`, `refactor:`, `security:`, `chore:` |
 
 ### 8.2 Tracked-dependency release lifecycle (decision 4)
 
@@ -161,37 +165,17 @@ A "tracked dependency" is one of the NuGet packages bundled into the preload set
 
 A release that fails either half is not TFM-aligned and must not be merged on the automated path.
 
-**Minor / patch release** → run Step 0 (TFM alignment) + Pester + CI, then **approve and merge with a detailed PR comment** recording what moved, the alignment evidence, and the conflict-surface result. Because identity-library bumps are the module's core deliverable, a minor/patch dependency bump produces a **minor** module release: Dependabot's `deps:` commit prefix is a recognized minor release prefix (§8.1), so an auto-merged bump fires the version gate on its own.
+**Patch or minor.** Dependabot automation can approve eligible version-only NuGet changes and register `gh pr merge --auto --squash` before required checks finish. Branch rules govern completion. Registration does not supply the sign-off in §9. Verify the file set, alignment and conflict impact and keep unauthorized changes from merging. `deps:` contributes a minor bump.
 
-**Major release** → still **fully tested** (Pester + CI) and **verified for architecture alignment** (Step 0, plus a re-adjudication of the §3 preload/block classifications), **but it lands as a draft PR with per-TFM resolved graphs, selected assets, assembly delta, conflict-surface delta, size delta, and scenario outcomes** — never auto-merged and never auto-published. A maintainer promotes the draft to ready and merges after review; the merge then publishes a **major** module release (carried as `breaking:`).
+**Major.** Review the draft, TFM graphs, assets, classification, assembly and size changes, conflict surface and scenario results before maintainer promotion. `breaking:` contributes a major bump. Both paths remain subject to §8.1.
 
-This mirrors the **hard gate** in §9: bundle-set changes are behavior-changing and require the auth-tier real-environment sign-off; they are not auto-merged blindly.
+### 8.3 Manual dispatch and recovery
 
-### 8.3 Manual release dispatch (maintainer runbook)
+Use an authorized `workflow_dispatch` for an intended release outside the path filter (such as a packaging fix), an explicit bump or a verified recovery. Do not dispatch to publish documentation changes. Confirm the candidate on `main`, evidence, version and authorization first.
 
-The path gate in §8.1 is deliberate: a merge only auto-publishes when it changes the **published bundle** (`src/DLLPickle/**`, `src/DLLPickle.Build/DLLPickle.csproj`, or `src/DLLPickle.Build/packages.lock.json`). This protects the gallery from docs/CI/test/tooling churn, but it creates a **process trap**: a change that is *about* releasing or packaging — yet does not touch a bundle path — will merge without ever publishing. A maintainer (or agent) can reasonably but wrongly assume "merged" means "shipped".
+**On failure, stop promotion.** Rollback runs only for failures in manifest synchronization, GitHub Release creation or Gallery publication. It targets the tag and GitHub Release by version, regardless of which run created them. A Gallery failure can therefore trigger deletion of an existing release and its ZIP even if the creation step was skipped. Deletions can also fail. A failed build after tagging can leave the tag, and cancellation can leave partial state. Rollback cannot undo a Gallery upload.
 
-**Does this merge auto-publish?**
-
-| Change | Auto-publishes? | Why |
-| --- | --- | --- |
-| Edit a public/private function under `src/DLLPickle/**` | ✅ Yes (with a release-worthy commit prefix) | Hits the path gate; the version gate fires on `feat:`/`fix:`/etc. |
-| Dependabot NuGet bump (`DLLPickle.csproj` + `packages.lock.json`, `deps:` prefix) | ✅ Yes → **minor** | Path gate ✔ + `deps:` is a recognized minor prefix (§8.1/§8.2). |
-| Edit `build/DLLPickle.Build.ps1` packaging/release logic | ❌ No | `build/**` is excluded from the `paths:` filter — bundle bytes are unchanged. |
-| Edit `.github/workflows/Release-and-Publish.yml` | ❌ No | `.github/**` is excluded. |
-| Edit `build/dependency-policy.json`, tests, tooling, or docs only | ❌ No | None of these change the shipped DLLs or module source. |
-| Any bundle-path change whose commits are all `docs:`/`ci:`/`style:` | ❌ No | Path gate ✔ but the version gate finds no release-worthy prefix. |
-
-**When `workflow_dispatch` is the correct tool.** Use the manual **Run workflow** button on `Release-and-Publish` (the deliberate-release escape hatch) when **all** of the following hold:
-
-1. The change should ship a new gallery version, **and**
-2. It does **not** move a bundle path (so the automatic path gate will never fire) — for example a packaging/release-logic fix in `build/DLLPickle.Build.ps1`, **or**
-3. You need to re-release after a transient publish failure (the failed run rolls back by deleting the tag/release; `main` is never committed to), **or**
-4. You are cutting a release whose bump type you want to set explicitly (`major`/`minor`/`patch`) rather than inferring from commit prefixes (`auto`).
-
-**When *not* to use it.** Do not use `workflow_dispatch` to bypass the version gate for ordinary code changes — fix the commit prefix instead. Do not manually dispatch a release for docs/CI/test/tooling-only changes; by design they do not ship a new module version.
-
-> **Agent guidance:** never report that a non-bundle change (build script, workflow, policy, tests, tooling, docs) has "shipped" or "published" simply because its PR merged. State that it merged and, if a release is intended, that a deliberate `workflow_dispatch` run is required. The path gate and version gate are guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`.
+Before any retry, inspect the workflow logs, remote tag and peeled commit, GitHub Release and ZIP contents, and the exact Gallery version and package. An existing GitHub Release can skip ZIP creation. A missing tag does not prove the version is unused. Reconcile partial results with the maintainer, obtain explicit approval for destructive cleanup and use a new qualified version for a published correction. For recovery, use a fresh authorized `workflow_dispatch` after reconciliation. **Re-run failed jobs** can reuse successful evidence and tagging jobs even after evidence expires or the tag disappears. A fresh dispatch repeats the gates and recalculates the version. A leftover `v3.0.0` tag can leave `auto` with no qualifying commits or put an explicit bump outside the manual record's authority.
 
 ## 9. Agent workstream conventions
 
@@ -252,7 +236,7 @@ Detailed status for open and in-progress maintenance traps is tracked in the [ga
 | [GAP-003](gaps/GAP-003-exo-teams-probe-commands.md) | in-progress | Deterministic and authenticated read-only EXO/Teams probe commands are implemented and structurally tested; exact-profile CI evidence remains unaccepted. |
 | [GAP-004](gaps/GAP-004-vscode-powershelleditorservices-host.md) | open | VS Code / PowerShellEditorServices host behavior is not yet modeled for issue #169. |
 | [GAP-005](gaps/GAP-005-odata-conflict-expectation-management.md) | resolved | OData/#174 expectation management is explicit in known-conflict data, docs, and policy tests; changes require runtime re-adjudication. |
-| [GAP-006](gaps/GAP-006-release-dispatch-process-trap.md) | resolved | The manual release dispatch runbook (§8.3) documents which changes auto-publish and when `workflow_dispatch` is required; guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`. |
+| [GAP-006](gaps/GAP-006-release-dispatch-process-trap.md) | resolved | The manual release dispatch runbook (§8.3) documents dispatch and partial-failure recovery; guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`. |
 | [GAP-007](gaps/GAP-007-required-status-check-ruleset-audit.md) | open | Required status-check ruleset configuration lives partly outside the repository and needs an auditable repo-local snapshot or procedure. |
 | [GAP-008](gaps/GAP-008-manifest-export-drift.md) | open | Manifest `FunctionsToExport` should be guarded against drift from intended public functions. |
 | [GAP-010](gaps/GAP-010-unresolved-review-thread-maintenance.md) | resolved | Review-thread maintenance workflow is documented in §9.1; kept separate from GAP-007 (configuration audit) by design. |
@@ -260,13 +244,13 @@ Detailed status for open and in-progress maintenance traps is tracked in the [ga
 
 Historical/resolved notes remain below when they explain the current architecture or release contract.
 
-- **Dependency bumps publish on their own — `deps → minor` (decisions 3 & 4).** *Resolved.* `Get-VersionBump.ps1` now recognizes Dependabot's NuGet `deps:` commit prefix (`.github/dependabot.yml`) as a **minor** release prefix (§8.1), so an auto-approved, squash-merged minor/patch dependency bump satisfies both the path gate and the version gate and publishes a **minor** module release. (A maintainer-promoted major dependency PR still carries `breaking:`.) Covered by `tests/Unit/GetVersionBump.Tests.ps1`.
+- **Dependency version inference.** `deps:` contributes a minor bump to automatic analysis (§8.1). Covered by `tests/Unit/GetVersionBump.Tests.ps1`.
 - **Major-dependency draft-PR flow.** *Resolved.* `Dependabot-Auto-Approve.yml` converts a `version-update:semver-major` PR to a **draft** (`gh pr ready --undo`) and posts structured notes (version delta, NuGet package link, TFM-alignment references, Build gate / CI links, conflict-surface / `dependency-policy.json` impact, and a maintainer checklist) instead of the former generic comment. Majors remain excluded from `gh pr merge --auto`. Guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`.
 - **Explicit TFM-alignment inspection (Step 0b).** *Resolved.* `tools/Test-DLLPickleTfmAlignment.ps1` reads NuGet's restored `project.assets.json` and verifies the selected compile/runtime assets for every preload package on `net8.0`, `net9.0`, and `net10.0`, complementing the exact-runtime `Build gate` (Step 0a). Covered by `tests/Unit/TfmAlignment.Tests.ps1`.
-- **Platform-support contract vs. manifest edition (decision 2).** The inspection/diagnostic tier is intended to be cross-edition (§1.2), but the manifest declares `CompatiblePSEditions = @('Core')`, so *importing* the module under Windows PowerShell 5.1 surfaces a compatibility warning. The supported manual-remediation path is therefore to run the inspection helpers **from a declared supported PowerShell session** while they scan the Windows PowerShell module roots — not to import DLLPickle under 5.1. Two code paths back this cross-edition intent on purpose: `Set-DPConfig` keeps a `$PSEdition`-aware encoding fallback, and `Find-DLLInPSModulePath` seeds the `WindowsPowerShell\Modules` roots (the all-users WinPS root only when actually running on 5.1). These are intentional, not residual dead code; recorded here so the contract is explicit.
+- **Manifest edition.** Use Core 7.4 or later and explicitly pass Windows PowerShell module roots outside `PSModulePath` to `Find-DLLInPSModulePath` (§1.2).
 - **Multi-TFM support:** implemented. The build emits physically isolated `net8.0`, `net9.0`, and `net10.0` payloads; the loader selects them fail-closed from the PowerShell/CLR pair; dependency decisions use `targetFrameworks`; NuGet compatibility comes from `project.assets.json`; and the pin updater preserves common versions unless reviewed evidence introduces an existing conditional reference. The exact nine-cell runtime matrix remains the acceptance authority rather than roll-forward behavior.
 - **Re-introducing Windows PowerShell 5.1 / net48 (no ALC) — checklist if attempted:** because net48 has no `AssemblyLoadContext`, modules cannot self-isolate and the §3 `block` verdicts for the Azure SDK stack **invert**. Re-support would require: (1) multi-targeting the build to `net48` alongside `net8.0`; (2) **conditionally preloading the Azure SDK stack** (`Azure.Core` + `Azure.Identity`/`Broker` + `System.ClientModel`) for net48 only — pinned to the highest version the WinPS-supported module set agrees on, as #183 did; (3) restoring net48-specific dependency conditions in `DLLPickle.csproj` (e.g. `Condition="'$(TargetFramework)' == 'net48'"`); (4) restoring `CompatiblePSEditions = @('Core','Desktop')` and lowering the manifest `PowerShellVersion`, plus per-edition guards in `Import-DPLibrary`; (5) adding WinPS 5.1 to the CI test matrix and re-validating the #156/#165-class scenarios. The 2.0 refactor's mistake was applying the net48-era Azure.Core preload to net8 unconditionally — any re-introduction must keep it **strictly TFM-conditional**.
-- **Planned feature enhancements (backlog).** Forward-looking ideas consolidated from the former root `Roadmap.md`; not yet scheduled, order is not guaranteed, and large dependency/platform shifts may change priority. (Released and in-progress work lives in [CHANGELOG.md](../CHANGELOG.md) — for example the `Microsoft.PowerShell.PlatyPS` help-generation migration is already tracked there, and the broader supported-profile compatibility and supply-chain hardening work is the ongoing subject of §3, §8, and §9.)
+- **Planned feature enhancements (backlog).** Forward-looking ideas consolidated from the former root `Roadmap.md`; not yet scheduled, order is not guaranteed, and large dependency/platform shifts may change priority. (Released and in-progress work lives in [CHANGELOG.md](https://github.com/SamErde/DLLPickle/blob/main/CHANGELOG.md) — for example the `Microsoft.PowerShell.PlatyPS` help-generation migration is already tracked there, and the broader supported-profile compatibility and supply-chain hardening work is the ongoing subject of §3, §8, and §9.)
   - Import a specific version of MSAL (`Microsoft.Identity.Client`) on demand, rather than only the bundled pin.
   - Verify a package's hash/signature against the original source (e.g. NuGet) metadata before preload — a supply-chain integrity check extending the dependency-update work in §8.
   - Option to preload additional common (non-identity) assemblies beyond the default identity stack.

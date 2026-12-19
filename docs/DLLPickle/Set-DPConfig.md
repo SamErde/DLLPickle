@@ -44,10 +44,10 @@ Disables logo output while preserving other settings.
 ### EXAMPLE 2
 
 ```powershell
-Set-DPConfig -SkipLibraries @('System.Diagnostics.DiagnosticSource.dll') -PassThru
+Set-DPConfig -CheckForUpdates $false -PassThru
 ```
 
-Sets `SkipLibraries` and returns the updated configuration.
+Disables update checks and returns the updated configuration.
 
 ### EXAMPLE 3
 
@@ -103,7 +103,9 @@ HelpMessage: ''
 
 ### -SkipLibraries
 
-One or more DLL file names to skip during `Import-DPLibrary` execution.
+Replaces the saved list of bundled DLL file names to exclude from subsequent
+preload attempts. This setting cannot unload assemblies or control dependencies
+loaded by other modules. Check `Get-DPConfig` before changing it.
 
 ```yaml
 Type: System.String[]

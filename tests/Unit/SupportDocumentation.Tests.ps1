@@ -11,6 +11,29 @@ Describe 'Generated support documentation' -Tag 'Unit' {
         { & $script:GeneratorPath -Check } | Should -Not -Throw
     }
 
+    It 'separates matrix verification from retained lifecycle state after support ends' {
+        $MatrixPath = Join-Path $script:ProjectRoot 'build/powershell-test-matrix.json'
+        $Matrix = Get-Content $MatrixPath -Raw | ConvertFrom-Json
+        $Matrix.lastVerifiedUtc = '2025-03-04T00:00:00Z'
+        $Matrix.profiles[0].lifecycleState = 'Supported'
+        $Matrix.profiles[0].lifecycleEndDate = '2025-02-01'
+        $Fixture = Join-Path $TestDrive 'dated.json'
+        $Matrix | ConvertTo-Json -Depth 30 | Set-Content $Fixture
+        $null = & $script:GeneratorPath -TestMatrixPath $Fixture -OutputDirectory $TestDrive
+        $Text = Get-Content (Join-Path $TestDrive 'Support-Matrix.md') -Raw
+        $Text | Should -Match 'Matrix verified on \*\*2025-03-04\*\*'
+        $Text | Should -Match 'Recorded lifecycle state'
+        $Text | Should -Match 'Supported \| 2025-02-01'
+        $Text | Should -Not -Match 'Lifecycle snapshot as of'
+        $Text | Should -Match 'Support end \(Pacific\)'
+        $Text | Should -Match 'PowerShell minor and CLR major'
+        $Text | Should -Match 'CI pins.*minimum'
+        $Text | Should -Match 'Release eligibility requires fresh'
+        $Text | Should -Not -Match 'current support contract'
+        Add-Content (Join-Path $TestDrive 'Support-Matrix.md') 'drift'
+        { & $script:GeneratorPath -TestMatrixPath $Fixture -OutputDirectory $TestDrive -Check } | Should -Throw '*stale*'
+    }
+
     It 'renders repository-canonical CRLF endings on every host' {
         $OutputDirectory = Join-Path $TestDrive 'generated'
 
@@ -125,6 +148,26 @@ Describe 'Generated support documentation' -Tag 'Unit' {
         $Compatibility | Should -Match 'Microsoft\.Identity\.Client.*4\.82\.1\.0.*Default'
         $Compatibility | Should -Match '\[12345\]\(https://example\.invalid/runs/12345\)'
         $Compatibility | Should -Match '\| 2026-08-10 \| \[12345\]'
+    }
+
+    It 'leaves evidence dates empty for pending and missing baselines' {
+        $PolicyPath = Join-Path $TestDrive 'uncaptured.json'
+        @{
+            monitoredModules = @(@{ name = 'Synthetic.One'; authenticatedReadOnlyProbeCommand = 'Get-SyntheticReadOnly' })
+            runtimeProfiles = @(
+                @{
+                    powerShellLine = '7.6'
+                    targetFramework = 'net10.0'
+                    platforms = @('windows', 'linux')
+                    baselines = @{ windows = @{ status = 'pending' } }
+                }
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content $PolicyPath
+
+        $null = & $script:GeneratorPath -DependencyPolicyPath $PolicyPath -OutputDirectory $TestDrive
+        $Compatibility = Get-Content (Join-Path $TestDrive 'Compatibility-Evidence.md') -Raw
+        $Compatibility | Should -Match '\*\*pending\*\* \| - \| not-run \|'
+        $Compatibility | Should -Match '\*\*missing-baseline\*\* \| - \| not-run \|'
     }
 
     It 'keeps the primary documentation linked to the generated support contract' {

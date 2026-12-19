@@ -20,7 +20,12 @@
     official Microsoft PowerShell lifecycle page.
 
 .PARAMETER RequireCurrent
-    Throw if a newer patch, new GA line, expired line, or incomplete checksum set is found.
+    Write the report to OutputPath before throwing on newer patches, incomplete
+    checksums, new GA or undeclared supported lines, missing or changed lifecycle
+    entries, expired lines, overdue holdover reviews, any finding or required
+    support-contract review. Unavailable or incomplete sources require review.
+    Consult Observations and Findings. Missing observations cannot establish
+    expiry, absence of a release or eligibility for a matrix-only update.
 #>
 
 [CmdletBinding()]

@@ -12,64 +12,41 @@ A PowerShell module that helps you get un-stuck from dependency version conflict
 <!-- markdownlint-disable MD033 -->
 <img src="https://raw.githubusercontent.com/SamErde/DLLPickle/main/assets/dllpickle.png" alt="A stressed pickle trying to explain the problem in their code to a rubber duck." width="400" />
 
-## Description
+## Getting started
 
-Numerous PowerShell modules include a dependency on the Microsoft Authentication Library (MSAL) for authenticating to Microsoft's online services. The latest version of the MSAL (<!--Version-->4.79.1<!--/Version-->) is actively maintained in **[AzureAD/microsoft-authentication-library-for-dotnet](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet)**. However, modules that depend on the MSAL libraries (such as **Microsoft.Identity.Client.dll**) all update their releases with different versions of MSAL on different schedules. This results in version conflicts that break authentication flows whenever you try to use multiple modules in one session. Examples of modules that can be affected by this include:
+Microsoft service modules can bundle different versions of the same identity library. Preloading a compatible set before importing those modules can avoid conflicts in the shared assembly load context. Finding a newer MSAL release starts review and testing. Publication depends on the [release gates](Architecture.md).
 
-- Az.Accounts
-- ExchangeOnlineManagement
-- Microsoft.Graph.Authentication
-- MicrosoftTeams
-- MSAL.PS
-- Maester
+### Install Gallery 2.4.0
 
-...and many more.
-
-You can manually attempt to work around this by checking which version of the conflicting DLLs are used by each of your PowerShell modules and then _connect first_ to whichever service module uses the newest version of the DLL.
-
-This works because of the "first one wins" rule and because the MSAL is designed to be backwards compatible.
-
-DLL Pickle handles this for you by automatically releasing a new version of DLL Pickle whenever a new release of the MSAL is found. As long as you keep the DLL Pickle module up to date and load it first in your PowerShell profile (or manually load it first in your session), then all other PowerShell modules should be able to use this new MSAL that is loaded by DLL Pickle.
-
-For more information about how this works, [read here](https://raw.githubusercontent.com/SamErde/DLLPickle/main/docs/Deep-Dive.md).
-
-## Getting Started
-
-### Prerequisites
-
-PowerShell 7.4 or later on Linux, macOS, or Windows for the automated preload
-(`Import-DPLibrary`). The inspection helpers — for diagnosing conflicts and
-guiding a manual fix, including across Windows PowerShell 5.1 module installs —
-are cross-edition. See the [Deep Dive](Deep-Dive.md) and
-[Architecture](Architecture.md) for the full platform-support contract.
-
-### Installation
+Use PowerShell Core 7.4 or later. [Version 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) includes only `bin/net8.0`, even when run on a newer host.
 
 ```powershell
-Install-PSResource -Name DLLPickle
+Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
-Or, if you use traditional PowerShellGet:
+In a fresh session, import exposes the commands and may check for updates. The `&&` operator runs preload only if import succeeds. Check for failed rows before loading service modules.
 
 ```powershell
-Install-Module DLLPickle -Scope CurrentUser
+Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop && Import-DPLibrary
 ```
 
-### Using DLL Pickle
+### Development builds
 
-The easiest way to benefit from DLL Pickle is to import the module in your PowerShell profile before any other module or assembly is loaded. Just add the line `Import-Module DLLPickle` to your profile, save it, and start a new instance of PowerShell.
+Unreleased `main` matches the exact PowerShell minor and CLR major (7.4/8, 7.5/9, 7.6/10). Preload rejects mismatches and undeclared lines including 7.7. The proposed 3.0.0 changes still require qualification and release approval. Loader mappings and CI pins alone cannot establish current Microsoft support.
 
-Alternatively, if you are starting work in a new PowerShell session in which you know you will be authenticating to multiple online services, run this at the beginning of your session:
+## Documentation
 
-```powershell
-Import-Module DLLPickle
-Import-DPLibrary
-```
-
-Additional command reference:
-
-- [Module reference landing page](DLLPickle.md)
-- [Detailed cmdlet help pages](DLLPickle/DLLPickle.md)
+- [Getting started](index.md#getting-started)
+- [Troubleshooting and recovery](Troubleshooting.md)
+- [Command reference](DLLPickle.md)
+- [Deep Dive](Deep-Dive.md)
+- [Architecture and release procedure](Architecture.md)
+- [Dependency policy](DEPENDENCIES.md)
+- [Development profiles and lifecycle snapshot](generated/Support-Matrix.md)
+- [Compatibility evidence](generated/Compatibility-Evidence.md)
+- [Changelog](https://github.com/SamErde/DLLPickle/blob/main/CHANGELOG.md)
+- [Contributing](https://github.com/SamErde/DLLPickle/blob/main/.github/CONTRIBUTING.md)
+- [Security policy](https://github.com/SamErde/DLLPickle/blob/main/SECURITY.md)
 
 ## Tracked Libraries
 

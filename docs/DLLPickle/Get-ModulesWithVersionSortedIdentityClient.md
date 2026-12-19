@@ -35,7 +35,10 @@ Get a list of modules with the MSAL, and which versions each have packaged.
 
 ### EXAMPLE 1
 
+```powershell
 Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
+```
+
 This will return a list of modules ordered by the version of 'Microsoft.Identity.Client.dll'.
 
 ## PARAMETERS

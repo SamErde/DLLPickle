@@ -25,13 +25,13 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
 
 ## DESCRIPTION
 
-Import all DLL files from the module's supported target framework moniker (TFM) directory.
-DLLs are loaded from:
+Importing DLLPickle exposes commands on PowerShell Core 7.4 or later. Run
+`Import-DPLibrary` in a fresh session before importing service modules.
 
-- PowerShell Core Edition: bin/net8.0/
-
-The latest versions of all dependencies are automatically imported, providing
-backwards compatibility and avoiding version conflicts.
+Gallery 2.4.0 uses only `bin/net8.0`. Unreleased `main` selects `net8.0`,
+`net9.0` or `net10.0` for PowerShell 7.4 / CLR 8, 7.5 / CLR 9 or 7.6 / CLR 10
+respectively. It rejects mismatches and unknown lines including 7.7. See
+[recovery steps](../Troubleshooting.md) before reinstalling.
 
 Import-DPLibrary uses dependency-graph-based load ordering and retry logic to
 reduce transient assembly load failures. This approach derives dependency-first
@@ -50,7 +50,7 @@ assemblies that remain unresolved.
 Import-DPLibrary
 ```
 
-Imports all dependency DLLs from the appropriate TFM directory.
+Attempts to preload the selected dependencies. Inspect the result for failed rows.
 
 ### EXAMPLE 2
 
@@ -136,8 +136,8 @@ dependency resolution details.
 Keep DLLPickle updated so dependency ordering and local assembly resolution
 improvements are available.
 
-If a specific optional assembly is still incompatible in your environment, add
-it to `SkipLibraries` with `Set-DPConfig`.
+`SkipLibraries` applies only to bundled files during preload. It cannot remove
+a loaded assembly or control other modules. See [Troubleshooting](../Troubleshooting.md).
 
 ## RELATED LINKS
 

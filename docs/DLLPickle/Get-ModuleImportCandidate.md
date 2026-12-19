@@ -13,7 +13,7 @@ title: Get-ModuleImportCandidate
 
 ## SYNOPSIS
 
-Reports the version, path, and scope that would be imported for a given module name.
+Estimates the import candidate for a given module name.
 
 ## SYNTAX
 
@@ -29,25 +29,37 @@ None.
 
 ## DESCRIPTION
 
-Searches PSModulePath in order to determine which version of a module would be imported
-by Import-Module, mimicking PowerShell's module resolution logic.
+Searches PSModulePath in order and looks up available versions by module name.
+Duplicate installations can affect the result. Verify the actual loaded copy with
+`Get-Module -Name Pester | Select-Object Version, Path` for the Pester example.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
+```powershell
 Get-ModuleImportCandidate -Name "Pester"
-Gets the effective module information for Pester from any scope.
+```
+
+Estimates the Pester import candidate across module paths.
 
 ### EXAMPLE 2
 
-Get-ModuleImportCandidate "PSReadLine" -Scope CurrentUser
-Gets the effective module information for PSReadLine only from the CurrentUser scope.
+```powershell
+Get-ModuleImportCandidate -Name "PSReadLine" -Scope CurrentUser |
+    Select-Object Name, Version, Path
+```
+
+Starts with current-user directories. Check `Path` because the same version
+can also appear in an all-users installation.
 
 ### EXAMPLE 3
 
+```powershell
 "Pester", "PSReadLine" | Get-ModuleImportCandidate
-Gets the effective module information for multiple modules from any scope.
+```
+
+Checks multiple names from the pipeline.
 
 ## PARAMETERS
 
@@ -74,7 +86,10 @@ HelpMessage: ''
 
 ### -Scope
 
-Limits the search to modules installed for the CurrentUser, AllUsers, or Any (default) scope.
+Filters the initial directory search to CurrentUser, AllUsers or Any (default).
+The subsequent name lookup searches all available copies. The reported scope
+describes the initial root and can differ from a returned module's location.
+Use `Path` to verify each result.
 
 ```yaml
 Type: System.String
