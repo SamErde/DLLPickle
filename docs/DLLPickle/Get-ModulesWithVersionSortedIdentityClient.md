@@ -13,7 +13,7 @@ title: Get-ModulesWithVersionSortedIdentityClient
 
 ## SYNOPSIS
 
-Get a list of modules with the MSAL, and which versions each have packaged.
+Lists modules by the version of Microsoft.Identity.Client.dll they bundle.
 
 ## SYNTAX
 
@@ -29,7 +29,11 @@ None.
 
 ## DESCRIPTION
 
-Get a list of modules with the MSAL, and which versions each have packaged.
+Checks module import candidates for `Microsoft.Identity.Client.dll` (MSAL).
+Before comparing modules, confirm that `Get-ModuleImportCandidate` finds each
+name. Pass the confirmed names together in one `-Name` array. If the array
+mixes installed and missing modules, the command can recursively search the
+current directory and return an unnamed row for an unrelated DLL.
 
 ## EXAMPLES
 
@@ -39,13 +43,26 @@ Get a list of modules with the MSAL, and which versions each have packaged.
 Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
 ```
 
-This will return a list of modules ordered by the version of 'Microsoft.Identity.Client.dll'.
+Lists matching candidates by DLL file version, highest first.
+
+### EXAMPLE 2
+
+```powershell
+$pair = @(
+    [pscustomobject]@{ Name = 'Az.Accounts' }
+    [pscustomobject]@{ Name = 'ExchangeOnlineManagement' }
+)
+Get-ModulesWithVersionSortedIdentityClient -Name $pair.Name
+```
+
+Collects both names from the objects and compares them in one call. Both
+examples return two rows when each module has one candidate containing MSAL.
 
 ## PARAMETERS
 
 ### -Name
 
-Name of the module.
+One or more module names to compare.
 
 ```yaml
 Type: System.String[]
@@ -73,17 +90,24 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### System.String[]
+### System.Object
 
-Module names to evaluate. Supply values via the `-Name` parameter, or by piping
-objects that have a `Name` property. Plain string pipeline input is not supported.
+A single object can bind to `-Name` through its `Name` property. Plain strings
+do not bind from the pipeline.
+
+**Avoid multiple pipeline records** in 2.4.0 (Gallery and GitHub) and unreleased
+main. When you pipe two matching objects, the command emits the first result
+and then raises an `Add` error on the second. With default error handling it can emit
+the first row again. With `-ErrorAction Stop` it stops after the first row.
+Use `-Name $pair.Name` as in Example 2 to avoid incomplete or duplicate results.
 
 ## OUTPUTS
 
 ### System.Management.Automation.PSCustomObject
 
-Returns objects with `Name`, `ModuleBase`, `ModuleVersion`, and `DLLVersion`,
-sorted by `DLLVersion` descending.
+For one `-Name` array, returns a row for each candidate containing MSAL,
+sorted by `DLLVersion` descending. Each row has `Name`, `ModuleBase`,
+`ModuleVersion` and `DLLVersion`. Candidates without the DLL produce no row.
 
 ## NOTES
 
