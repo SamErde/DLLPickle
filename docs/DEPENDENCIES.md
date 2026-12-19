@@ -36,7 +36,7 @@ names. See [Architecture](Architecture.md) §8 for the release gates and recover
 
 | Update | Review path |
 | --- | --- |
-| Patch or minor | Eligible Dependabot version-only NuGet updates can receive automatic approval and squash auto-merge registration while required checks are pending. Verify alignment, file scope, size and conflict evidence. |
+| Patch or minor | Eligible Dependabot NuGet updates can receive automatic approval and squash auto-merge registration while required checks are pending. The condition excludes the reported major type and can match an empty update type. Verify alignment, file scope, size and conflict evidence. |
 | Major | Maintainer review of a draft with TFM, asset, assembly, size and conflict deltas. |
 | Upstream PowerShell module drift | Candidate PR or issue after scheduled inventory and comparison. |
 
@@ -46,7 +46,7 @@ Require real-environment authenticated sign-off before merging bundle changes. A
 
 A merged bundle-path PR can start release evaluation. Manual dispatch can also start it. Authentication, release configuration, live discovery and policy validation precede version selection. In automatic mode the highest applicable bump across non-merge commit subjects wins. `deps:` contributes a minor bump and `breaking:` contributes a major one. Explicit bump selection still respects the manual evidence limit of stable `3.0.0`.
 
-Tagging precedes build, stamping and artifact validation. The GitHub Release precedes Gallery publication. After failure verify the tag target, release ZIP and Gallery package before any retry. Cleanup is selective and cannot reverse a Gallery upload.
+Tagging precedes build, stamping and artifact validation. The GitHub Release precedes Gallery publication. On failure stop promotion and follow [Architecture §8.3](Architecture.md#83-manual-dispatch-and-recovery) for independent verification and fresh authorization. Cleanup is selective and cannot reverse a Gallery upload.
 
 ## Upstream Compatibility Automation
 
@@ -75,7 +75,7 @@ candidate generation, restore, build, and issue reproduction tests pass.
 
 ## NuGet Package Dependencies
 
-Version strategy in `DLLPickle.csproj` is **major-locked floating** (`N.*`); the
+The preload package strategy in `DLLPickle.csproj` is **major-locked floating** (`N.*`); the
 lock file pins the concrete resolved version for all three TFMs. Common versions
 are preserved across TFMs unless profile evidence requires a reviewed conditional
 pin.
@@ -92,12 +92,13 @@ pin.
 | `Microsoft.IdentityModel.Tokens` | `8.*` | Token validation/processing |
 | `System.IdentityModel.Tokens.Jwt` | `8.*` | JWT handlers |
 
+The universal bundle also requires `System.Security.Cryptography.ProtectedData` (minimum `4.7.0`, currently locked to `4.7.0`) for non-Windows hosts. Windows filters the bundled copy. The two Extensions abstractions and `System.Diagnostics.DiagnosticSource` have `10.*` references with runtime assets excluded. See [Architecture §3](Architecture.md#3-the-preload-decision-model).
+
 ### Upstream package documentation
 
 The libraries DLLPickle tracks for preloading are maintained and documented by
 their own code owners:
 
-- [Microsoft.Identity.Abstractions](https://www.nuget.org/packages/Microsoft.Identity.Abstractions)
 - [Microsoft.Identity.Client](https://www.nuget.org/packages/Microsoft.Identity.Client)
 - [Microsoft.IdentityModel.Abstractions](https://www.nuget.org/packages/Microsoft.IdentityModel.Abstractions)
 - [Microsoft.IdentityModel.JsonWebTokens](https://www.nuget.org/packages/Microsoft.IdentityModel.JsonWebTokens)
@@ -156,10 +157,14 @@ Protections in place:
 1. OSSF Scorecard monitoring
 1. Package lock file for reproducible restore
 1. Automated build and test validation
-1. CODEOWNERS review gates
+1. CODEOWNERS review routing
 1. Upstream compatibility inventory + candidate PR workflow
 
-Manual review required for:
+For `main`, the ruleset requires an up-to-date branch, resolved review conversations, code quality at the error threshold and three checks (`Build gate`, `Validate upstream compatibility tooling` and `dependency-review`). It requires no code-owner approval. The default of zero approvals increases by one for [unattributed Copilot PRs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#additional-approval-for-unattributed-copilot-pull-requests). Maintain the separate sign-off and publication controls in [Architecture §8](Architecture.md#81-release-sequence).
+
+The first two checks aggregate path-dependent jobs. Ordinary documentation changes can skip build, runtime, scanner and upstream validation jobs. Project or lock changes trigger those jobs and the separate **Validate .NET Packages** workflow, which also runs on other `src/DLLPickle.Build/**` changes and edits to its own workflow. Inspect the jobs and artifacts for the current revision.
+
+Maintainer policy requires manual review in the following cases.
 
 - Major version upgrades
 - New package additions

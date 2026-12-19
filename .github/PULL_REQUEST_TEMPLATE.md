@@ -25,11 +25,15 @@ per pull request to make review and testing easier. -->
 
 ## Automated Checks
 
-The following checks run automatically and must pass before this PR can be merged:
+For `main`, keep the branch up to date, resolve review conversations and clear the code quality error gate. Three checks are required.
 
-- **Build Module** — matrix across Windows, Linux, and macOS; runs PSScriptAnalyzer (default rules + OTBS formatting + PS 5.1 compatibility), Pester unit tests (≥30% coverage), and full module build
-- **Dependency Review** — blocks PRs introducing dependencies with known vulnerabilities (moderate severity or higher)
-- **Validate .NET Packages** — NuGet lock file is enforced; resolved packages must match `packages.lock.json`
+- **Build gate** aggregates build jobs. Build-relevant paths such as `src/` or `docs/gaps/` require the build, exact runtime matrix and offline scanner. PSScriptAnalyzer's syntax rule targets PowerShell 7.4.
+- **Validate upstream compatibility tooling** aggregates path-dependent tooling and profile checks. Project and lock changes require both.
+- **dependency-review** blocks newly introduced known vulnerabilities of moderate severity or higher.
+
+An ordinary docs-only change can pass both aggregate checks with the underlying jobs skipped. **Validate .NET Packages** checks locked restore and TFM alignment on PRs touching `src/DLLPickle.Build/**` or its own workflow. Report actual coverage below.
+
+CODEOWNERS routes reviews. The ruleset requires no code-owner approval. Its default of zero approvals increases by one for unattributed Copilot PRs. Follow [maintainer policy](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence) separately, including authenticated sign-off before bundle merges and the 3.0.0 transition's publication controls.
 
 ## Checklist
 
@@ -44,4 +48,4 @@ The following checks run automatically and must pass before this PR can be merge
 If possible, we kindly ask that Pester tests be added for any new or changed functionality.
 
 - [ ] I have added tests to cover my changes.
-- [ ] All new and existing tests passed.
+- [ ] I listed the checks I ran, their results, and any skipped or outstanding coverage.
