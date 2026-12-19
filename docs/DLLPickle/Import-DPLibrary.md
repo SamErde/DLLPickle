@@ -25,47 +25,55 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
 
 ## DESCRIPTION
 
-Importing DLLPickle exposes commands on PowerShell Core 7.4 or later. Run
-`Import-DPLibrary` in a fresh session before importing service modules.
+**Correction to `Get-Help Import-DPLibrary -Full` in Gallery and GitHub
+2.4.0 and unreleased main.** Despite the help text, preload does not fetch
+the latest dependencies or guarantee backward compatibility or freedom from
+version conflicts. It attempts only eligible files in the local bundle.
 
-Gallery 2.4.0 uses only `bin/net8.0`. Unreleased `main` selects `net8.0`,
+Importing DLLPickle exposes commands on PowerShell Core 7.4 or later and
+can check for a newer DLLPickle package. Preload is a separate step. Run
+`Import-DPLibrary` in a fresh process before importing service modules.
+
+Gallery and GitHub 2.4.0 use only `bin/net8.0`. Unreleased `main` selects `net8.0`,
 `net9.0` or `net10.0` for PowerShell 7.4 / CLR 8, 7.5 / CLR 9 or 7.6 / CLR 10
 respectively. It rejects mismatches and unknown lines including 7.7. See
 [recovery steps](../Troubleshooting.md) before reinstalling.
 
-Import-DPLibrary uses dependency-graph-based load ordering and retry logic to
-reduce transient assembly load failures. This approach derives dependency-first
-ordering from local assembly metadata and appends unresolved graph nodes
-deterministically in alphabetical order.
-
-If an assembly still fails due to unresolved transitive dependencies or platform limitations,
-Import-DPLibrary retries the failed assembly set and returns detailed diagnostics for
-assemblies that remain unresolved.
+The loader excludes native runtime files and configured `SkipLibraries`
+from the managed DLL list. Main also filters files designated as host-provided
+for the platform. Skipped files have no result row. The loader orders files
+by local dependency metadata, appends unresolved entries alphabetically and
+retries some load failures.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
 ```powershell
-Import-DPLibrary
+Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
-Attempts to preload the selected dependencies. Inspect the result for failed rows.
+Check the effective preferences first. Stop if you see an unexpected
+exclusion or a configuration error.
 
 ### EXAMPLE 2
 
 ```powershell
-Import-DPLibrary -ShowLoaderExceptions
+$results = @(Import-DPLibrary -SuppressLogo -ShowLoaderExceptions -ErrorAction Stop)
+$results | Select-Object DLLName, AssemblyVersion, Status, Error
 ```
 
-Imports DLLs and displays detailed diagnostic information for any failures.
+Inspect the rows before importing service modules. A missing bundle or
+excluding every DLL can cause an error before any rows appear. Even with
+`-ErrorAction Stop`, a load failure can appear as a `Failed` row. Stop and
+investigate errors, failed rows or missing expected results.
 
 ## PARAMETERS
 
 ### -ShowLoaderExceptions
 
-Display detailed loader exception information when an assembly fails to load.
-This is useful for diagnosing why specific types within an assembly cannot be loaded.
+Show additional loader exception details when available. Use `-Verbose`
+to see initial retry diagnostics.
 
 ```yaml
 Type: System.Management.Automation.SwitchParameter
@@ -120,13 +128,18 @@ None. You cannot pipe objects to this cmdlet.
 
 ### System.Management.Automation.PSCustomObject
 
-Returns information about each imported DLL including:
+Preload result rows include the following fields.
 
 - DLLName: The name of the DLL file
 - AssemblyName: The assembly name
-- AssemblyVersion: The version of the assembly
+- AssemblyVersion: The reported assembly version, which can be null on failure
 - Status: Import status (Imported, Already Loaded, or Failed)
 - Error: Error message if the import failed
+
+`Already Loaded` can mean the runtime provides a matching assembly.
+Neither that status nor `Imported` proves a later module will use the
+bundled copy or that all types will work. Some modules load private copies.
+Run incompatible modules in separate PowerShell processes.
 
 ## NOTES
 
