@@ -33,7 +33,7 @@ For `main`, keep the branch up to date, resolve review conversations and clear t
 
 An ordinary docs-only change can pass both aggregate checks with the underlying jobs skipped. **Validate .NET Packages** checks locked restore and TFM alignment on PRs touching `src/DLLPickle.Build/**` or its own workflow. Report actual coverage below.
 
-CODEOWNERS routes reviews. The ruleset requires no code-owner approval. Its default of zero approvals increases by one for unattributed Copilot PRs. Follow [maintainer policy](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence) separately, including authenticated sign-off before bundle merges and the 3.0.0 transition's publication controls.
+CODEOWNERS routes reviews. The ruleset requires zero approvals and does not require code-owner approval. Follow [maintainer policy](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence) separately, including authenticated sign-off before bundle merges and the 3.0.0 transition's publication controls.
 
 ## Checklist
 
