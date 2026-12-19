@@ -1,24 +1,27 @@
-BeforeAll {
-    Set-Location -Path $PSScriptRoot
-    $ModuleName = 'DLLPickle'
-    $PathToManifest = [System.IO.Path]::Combine('..', '..', 'src', $ModuleName, "$ModuleName.psd1")
-    Get-Module $ModuleName -ErrorAction SilentlyContinue | Remove-Module -Force
-    Import-Module $PathToManifest -Force
-    $ManifestContent = Test-ModuleManifest -Path $PathToManifest
-    $ModuleExported = Get-Command -Module $ModuleName | Select-Object -ExpandProperty Name
-    $ManifestExported = ($ManifestContent.ExportedFunctions).Keys
-}
-
 BeforeDiscovery {
-    Set-Location -Path $PSScriptRoot
-    $ModuleName = 'DLLPickle'
-    $PathToManifest = [System.IO.Path]::Combine('..', '..', 'src', $ModuleName, "$ModuleName.psd1")
-    $ManifestContent = Test-ModuleManifest -Path $PathToManifest
-    $ModuleExported = Get-Command -Module $ModuleName | Select-Object -ExpandProperty Name
-    $ManifestExported = ($ManifestContent.ExportedFunctions).Keys
+    # Pester expands both loops before BeforeAll imports the checkout.
+    $ManifestPath = Join-Path $PSScriptRoot '../../src/DLLPickle/DLLPickle.psd1'
+    $ExpectedFunctions = @((Import-PowerShellDataFile -LiteralPath $ManifestPath -ErrorAction Stop).FunctionsToExport)
+    $Seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if (!$ExpectedFunctions.Count) { throw 'FunctionsToExport must not be empty.' }
+    foreach ($Name in $ExpectedFunctions) {
+        if ($Name -isnot [string] -or $Name -cnotmatch '\A[A-Za-z]+-[A-Za-z][A-Za-z0-9]*\z' -or !$Seen.Add($Name)) {
+            throw 'FunctionsToExport must contain distinct literal function names.'
+        }
+    }
 }
 
-Describe $ModuleName {
+BeforeAll {
+    $ModuleRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../src/DLLPickle')).ProviderPath
+    $ManifestPath = Join-Path $ModuleRoot 'DLLPickle.psd1'
+    $ManifestExported = @((Import-PowerShellDataFile -LiteralPath $ManifestPath -ErrorAction Stop).FunctionsToExport)
+    Get-Module DLLPickle | Remove-Module -Force -ErrorAction Stop
+    $Checkout = Import-Module -Name $ManifestPath -Force -PassThru -ErrorAction Stop
+    $Checkout.Path | Should -BeExactly (Join-Path $ModuleRoot 'DLLPickle.psm1')
+    $ModuleExported = @($Checkout.ExportedFunctions.Keys)
+}
+
+Describe 'DLLPickle' {
 
     Context 'Exported Commands' -Fixture {
 
@@ -32,18 +35,22 @@ Describe $ModuleName {
 
         Context 'Explicitly exported commands' {
 
-            It 'Includes <_> in the Module Manifest ExportedFunctions' -ForEach $ModuleExported {
-                $ManifestExported -contains $_ | Should -BeTrue
+            It 'Includes <_> in the Module Manifest ExportedFunctions' -ForEach $ExpectedFunctions {
+                $ModuleExported | Should -Contain $_
             }
 
         }
     } #context_ExportedCommands
 
     Context 'Command Help' -Fixture {
-        Context '<_>' -ForEach $ModuleExported {
+        Context '<_>' -ForEach $ExpectedFunctions {
 
             BeforeEach {
-                $Help = Get-Help -Name $_ -Full
+                $QualifiedName = "DLLPickle\$_"
+                $Command = Get-Command -Name $QualifiedName -CommandType Function -ErrorAction Stop
+                $Command.Module.Path | Should -BeExactly $Checkout.Path
+                $Help = Get-Help -Name $QualifiedName -Full -ErrorAction Stop
+                $Help.ModuleName | Should -BeExactly $Checkout.Name
             }
 
             It -Name 'Includes a Synopsis' -Test {

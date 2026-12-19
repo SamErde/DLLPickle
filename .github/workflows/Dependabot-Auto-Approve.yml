@@ -1,6 +1,6 @@
 # Eligible NuGet updates with a reported major bump take the draft path.
 # The auto-merge condition matches any other update type, including an empty value.
-# A later merge can trigger release evaluation independently of this workflow.
+# Keep this workflow disabled during the issue 373 hold. Handle major drafts manually.
 #
 # Requirements:
 #
@@ -225,6 +225,6 @@ jobs:
           **Before merge**
 
           - [ ] Obtain real-environment authenticated sign-off for the bundle. [Compatibility-Evidence.md](https://github.com/SamErde/DLLPickle/blob/main/docs/generated/Compatibility-Evidence.md) lists probes. Deterministic tests cannot supply this sign-off.
-          - [ ] Confirm required checks and maintainer approval to merge. For the 3.0.0 transition, hold the merge unless a verified safeguard prevents publication or the maintainer separately authorizes the exact version this merge can publish before any public tag, GitHub Release or Gallery upload. RC approval never covers stable 3.0.0. The current release workflow has no RC path or separate human gate before tagging.
+          - [ ] Confirm required checks and maintainer approval to merge. Verify the all-version publication hold before merging. Each exact RC and stable release requires separate human authorization before publication.
 
-          **At an authorized merge**, use \`breaking:\` in the squash subject for a major bump. In automatic analysis \`deps:\` contributes a minor bump and the highest applicable bump wins. Authentication or lifecycle discovery can block analysis. Version selection does not guarantee publication. Tagging can precede the build. See [Architecture §§8.1–8.3](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)."
+          **At an authorized merge**, use \`breaking:\` in the squash subject for a major bump. In automatic analysis \`deps:\` contributes a minor bump and the highest applicable bump wins. Release analysis is suspended during the hold. Do not dispatch or rerun the legacy publisher. See [Architecture §§8.1–8.3](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)."

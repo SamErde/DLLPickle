@@ -5,7 +5,7 @@ on:
     types: [closed]
     branches:
       - main
-    # Auto-trigger a release+publish ONLY when the change affects the PUBLISHED module bundle.
+    # #373 holds all versions before checkout. Keep the bundle path filter for the reviewed successor.
     # CI, policy, docs, tests, tooling, and build-script-only changes must NOT publish a new gallery
     # version (they leave the shipped DLLs + module source byte-identical). The paths below are exactly
     # the inputs that change the published artifact:
@@ -14,8 +14,7 @@ on:
     #   src/DLLPickle.Build/packages.lock.json - the resolved bundled DLL versions
     # Deliberately excluded: build/** (build scripts + dependency-policy.json), .github/** (CI),
     # tests/**, tools/**, docs/**, *.md, and src/DLLPickle.Build/DLLPickle.sln - none change the bundle.
-    # Rare genuine packaging-logic changes (build/DLLPickle.Build.ps1) should be released with a
-    # manual workflow_dispatch run.
+    # Do not dispatch or rerun this workflow, even for packaging-only changes.
     paths:
       - "src/DLLPickle/**"
       - "src/DLLPickle.Build/DLLPickle.csproj"
@@ -23,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       version_bump:
-        description: "Choose release bump for manual runs. Select auto to analyze commit messages (BREAKING/feat/fix patterns) and determine the bump automatically."
+        description: "HOLD - All versions are blocked before checkout. Do not dispatch."
         required: true
         type: choice
         default: auto
@@ -75,6 +74,10 @@ jobs:
       allowed_release_version: ${{ steps.authenticated-evidence.outputs.allowed_release_version }}
 
     steps:
+      - name: Hold all releases during the 3.0.0 transition
+        shell: pwsh
+        run: throw 'HOLD - All DLLPickle releases are blocked before checkout during the 3.0.0 transition.'
+
       - name: Checkout release candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -976,39 +979,9 @@ jobs:
       contents: read
 
     steps:
-
-      - name: Generate summary
+      - name: Report the release hold
         shell: pwsh
         run: |
-          $summary = @"
-          ## ${{ env.MODULE_NAME }} release run
-
-          - Pinned candidate — ${{ needs.authenticated-release-gate.outputs.release_sha || 'unavailable' }}
-          - Release selected by analysis — ${{ needs.analyze.outputs.should_release || 'unknown' }}
-          - Proposed version — ${{ needs.analyze.outputs.new_version || 'none reported' }}
-          - Bump — ${{ needs.analyze.outputs.version_bump || 'unknown' }}
-          - Event — ${{ github.event_name }}
-
-          ### Job results
-
-          | Job | Result |
-          |------|--------|
-          | Authenticated Compatibility | ${{ needs.authenticated-release-gate.result }} |
-          | Analyze | ${{ needs.analyze.result }} |
-          | Create Tag | ${{ needs.update-version.result }} |
-          | Build & Test | ${{ needs.build-and-test.result }} |
-          | Sync Manifest | ${{ needs.sync-module-manifest.result }} |
-          | Create Release | ${{ needs.create-release.result }} |
-          | Publish | ${{ needs.publish.result }} |
-          | Rollback | ${{ needs.rollback-on-failure.result }} |
-
-          Job results alone cannot confirm publication or cleanup. An existing Release can skip ZIP creation. A module lookup match can skip Gallery upload even if the match came from another repository. A failed build can leave a tag. Cleanup may be skipped or incomplete.
-
-          **Before recovery**, stop promotion and inspect the logs. Independently verify the remote tag and its peeled commit against the pinned candidate, the GitHub Release and ZIP contents, and the exact Gallery version and package. Cleanup can affect an existing Release and cannot undo Gallery uploads.
-
-          Reconcile with the maintainer. Obtain explicit approval for destructive cleanup and fresh authorization for a new workflow dispatch. Do not re-run failed jobs with potentially stale evidence. See [Architecture §8.3](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#83-manual-dispatch-and-recovery).
-
-          [Run logs](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) · [Releases](https://github.com/${{ github.repository }}/releases) · [Gallery](https://www.powershellgallery.com/packages/${{ env.MODULE_NAME }})
-          "@
-
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+          "## DLLPickle publication is on hold for all versions" >> $env:GITHUB_STEP_SUMMARY
+          "Release gate result - ${{ needs.authenticated-release-gate.result }}. A skipped gate did not evaluate a candidate." >> $env:GITHUB_STEP_SUMMARY
+          "Do not dispatch or rerun this workflow. See [release guidance](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)." >> $env:GITHUB_STEP_SUMMARY

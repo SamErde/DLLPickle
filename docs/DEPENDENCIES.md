@@ -36,17 +36,17 @@ names. See [Architecture](Architecture.md) §8 for the release gates and recover
 
 | Update | Review path |
 | --- | --- |
-| Patch or minor | Eligible Dependabot NuGet updates can receive automatic approval and squash auto-merge registration while required checks are pending. The condition excludes the reported major type and can match an empty update type. Verify alignment, file scope, size and conflict evidence. |
-| Major | Maintainer review of a draft with TFM, asset, assembly, size and conflict deltas. |
+| Patch or minor | NuGet auto-approval is suspended during the release hold. Review PRs manually and prevent auto-merge. Verify alignment, file scope, size and conflict evidence. |
+| Major | Manually mark the PR as a draft while automation is suspended. Review TFM, asset, assembly, size and conflict deltas. |
 | Upstream PowerShell module drift | Candidate PR or issue after scheduled inventory and comparison. |
 
-Require real-environment authenticated sign-off before merging bundle changes. Auto-merge registration cannot supply it. Follow the separate exact-version authorization requirement for the 3.0.0 transition before a merge can trigger public tagging.
+Require real-environment authenticated sign-off before merging bundle changes. Keep Dependabot PR creation and CI running. Verify the [release hold](Architecture.md#81-release-sequence) before merging.
 
 ## Versioning
 
-A merged bundle-path PR can start release evaluation. Manual dispatch can also start it. Authentication, release configuration, live discovery and policy validation precede version selection. In automatic mode the highest applicable bump across non-merge commit subjects wins. `deps:` contributes a minor bump and `breaking:` contributes a major one. Explicit bump selection still respects the manual evidence limit of stable `3.0.0`.
+**All versions are on hold.** Keep the legacy publisher disabled. This revision stops both eligible merges and manual dispatches before checkout. Do not dispatch or rerun it. Each exact RC and stable release requires separate human authorization before public tagging, GitHub Release creation or Gallery publication.
 
-Tagging precedes build, stamping and artifact validation. The GitHub Release precedes Gallery publication. On failure stop promotion and follow [Architecture §8.3](Architecture.md#83-manual-dispatch-and-recovery) for independent verification and fresh authorization. Cleanup is selective and cannot reverse a Gallery upload.
+In older runs, tagging can precede the build and the GitHub Release can precede Gallery publication. On failure stop promotion and follow [Architecture §8.3](Architecture.md#83-manual-dispatch-and-recovery) for independent verification and fresh authorization. Cleanup is selective and cannot reverse a Gallery upload.
 
 ## Upstream Compatibility Automation
 

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aligned CI and the offline scanner with .NET SDK 11.0.101. The scanner now uses Ubuntu 26.04, fails on package index errors and recompiles all three existing targets offline.
 
 - Working on updates to replace PlatyPS documentation creation with the new Microsoft.PowerShell.PlatyPS module. (PRs and other help would be welcomed!)
-- Documented the manual release dispatch process trap: Architecture §8.3 now spells out which changes auto-publish, which do not, and when a deliberate `workflow_dispatch` run is required, backed by new `Release-and-Publish` path/version-gate guardrail tests (GAP-006).
+- [#373](https://github.com/SamErde/DLLPickle/issues/373) holds all releases before checkout during the 3.0.0 transition. Keep the legacy publisher and NuGet auto-approval workflow disabled. See [Architecture §8](docs/Architecture.md#81-release-sequence).
 - Documented the unresolved review-thread maintenance workflow so review threads are not resolved as a substitute for code, test, or documentation changes (GAP-010).
 - Added a structural gap-register guard (`tests/Unit/GapRegister.Tests.ps1`) that validates gap status values, index membership, index/frontmatter status agreement, and `resolution_pr`/`resolved_on` on resolved gaps; surfaced and fixed GAP-001's missing index row (GAP-011).
 - Multi-targeted the shipped dependency payload for the exact declared PowerShell profiles currently in scope: 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. The loader now selects with both PowerShell and CLR versions and fails closed on unknown, malformed, duplicate, or mismatched mappings. Lifecycle status remains explicit, and 7.4 may continue only under fresh, reviewed Microsoft-hosted-service compatibility evidence.
@@ -71,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Release-and-Publish auto-triggers only on changes to the published bundle** (`src/DLLPickle/**`, `src/DLLPickle.Build/DLLPickle.csproj`, `src/DLLPickle.Build/packages.lock.json`). CI-, policy-, docs-, test-, and tooling-only changes no longer publish a new PowerShell Gallery version; release a genuine packaging-logic change via a manual `workflow_dispatch` run.
+- **Release-and-Publish auto-triggers only on changes to the published bundle** (`src/DLLPickle/**`, `src/DLLPickle.Build/DLLPickle.csproj`, `src/DLLPickle.Build/packages.lock.json`). CI-, policy-, docs-, test-, and tooling-only changes no longer publish a new PowerShell Gallery version; manual dispatch for packaging changes is suspended under #373.
 - The Upstream-Compatibility gate workflows now **always report** (a lightweight change-detection job skips the heavy work on non-bundle PRs), so they can be configured as **required status checks** without deadlocking docs-/CI-only PRs; the matrix build's required-check target is the always-present aggregate **`Build gate`**.
 
 ### Documentation
