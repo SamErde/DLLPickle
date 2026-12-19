@@ -46,6 +46,16 @@ if ($LASTEXITCODE -ne 0) {
     throw 'The scanner rebuild failed.'
 }
 
+foreach ($BuildProfile in $Matrix.profiles) {
+    $Binary = "src/DLLPickle.Build/bin/Release/$($BuildProfile.targetFramework)/DLLPickle.dll"
+    if (-not (Test-Path -LiteralPath $Binary -PathType Leaf)) {
+        throw "Missing offline build output $Binary."
+    }
+}
+if (-not (Test-Path -LiteralPath 'src/DLLPickle.Build/obj/project.assets.json' -PathType Leaf)) {
+    throw 'Missing offline restore assets.'
+}
+
 $ResultsRoot = Join-Path $RepositoryRoot 'artifacts/oss-scanner'
 $null = New-Item -ItemType Directory -Path $ResultsRoot -Force
 $SummaryPath = Join-Path $ResultsRoot 'summary.json'
@@ -78,10 +88,17 @@ foreach ($RuntimeProfile in $Matrix.profiles) {
         Set-Content -LiteralPath (Join-Path $RuntimeProfileResults 'runtime.json') -Encoding utf8NoBOM
 
     foreach ($Task in @('Test', 'IntegrationTest')) {
+        # Each process writes to the same directory. Never reuse a previous profile's reports.
+        $ResultPrefix = if ($Task -eq 'Test') { 'PesterTests' } else { 'PesterIntegrationTests' }
+        $Reports = @("artifacts/testOutput/$ResultPrefix.xml", "artifacts/testOutput/$ResultPrefix.summary.json")
+        foreach ($Report in $Reports) {
+            if (Test-Path -LiteralPath $Report -PathType Leaf) {
+                Remove-Item -LiteralPath $Report -Force
+            }
+        }
         & $Executable -NoLogo -NoProfile -NonInteractive -File ./tools/Invoke-DLLPickleBuild.ps1 -Task $Task
         $TestExitCode = $LASTEXITCODE
-        $ResultPrefix = if ($Task -eq 'Test') { 'PesterTests' } else { 'PesterIntegrationTests' }
-        Copy-Item -Path "artifacts/testOutput/$ResultPrefix.*" -Destination $RuntimeProfileResults -Force
+        Copy-Item -LiteralPath $Reports -Destination $RuntimeProfileResults -Force
         if ($TestExitCode -ne 0) {
             throw "$Task failed for PowerShell $($RuntimeProfile.powerShellVersion)."
         }
