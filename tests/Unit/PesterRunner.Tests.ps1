@@ -17,20 +17,42 @@ Describe 'Isolated Pester exit status' -Tag Unit {
         )
     }
 
-    It 'discovers only test files in a mixed wildcard expansion' {
+    It '<Scenario>' -ForEach @(
+        @{ Scenario = 'discovers only test files in a mixed wildcard expansion'; Pattern = '*'; Empty = $false }
+        @{ Scenario = 'discovers nested tests without a top-level wildcard match'; Pattern = '*.Tests.ps1'; Empty = $false }
+        @{ Scenario = 'rejects an empty nested wildcard match'; Pattern = '*.Tests.ps1'; Empty = $true }
+    ) {
         $Nested = New-Item (Join-Path $Suite 'nested') -ItemType Directory
         Set-Content (Join-Path $Nested 'Green.Tests.ps1') $Green
         Set-Content (Join-Path $Suite 'helper.ps1') "throw 'helper is not a test'"
+        if ($Empty) {
+            $EmptyFile = Join-Path $Nested 'Empty.Tests.ps1'
+            Set-Content $EmptyFile '# no cases'
+        }
         # Keep the wildcard inside one named argument so Unix native argument expansion
         # cannot pass just the first matching item as TestPath.
-        $Wildcard = Join-Path $Suite '*'
+        $Wildcard = Join-Path $Suite $Pattern
         $WildcardArguments = @(
             '-NoProfile', '-NonInteractive', '-File', $Runner, "-TestPath:$Wildcard"
             '-RequiredPesterVersion', $Version, '-SummaryPath', $Summary, '-TestResultPath', $Report
         )
         $Output = & ([Environment]::ProcessPath) @WildcardArguments 2>&1
-        $LASTEXITCODE | Should -Be 0 -Because ($Output -join ' ')
+        if ($Empty) {
+            $LASTEXITCODE | Should -Not -Be 0
+            (Get-Content $Summary -Raw | ConvertFrom-Json).MissingFiles | Should -BeExactly $EmptyFile
+        } else {
+            $LASTEXITCODE | Should -Be 0 -Because ($Output -join ' ')
+        }
         ([xml](Get-Content $Report -Raw)).SelectNodes('//test-case').name | Should -Be 'control.actually runs'
+    }
+
+    It 'rejects a missing literal even when a nested test has the same name' {
+        $Nested = New-Item (Join-Path $Suite 'nested') -ItemType Directory
+        Set-Content (Join-Path $Nested 'Green.Tests.ps1') $Green
+        $Arguments[$Arguments.IndexOf('-TestPath') + 1] = Join-Path $Suite 'Green.Tests.ps1'
+        $null = & ([Environment]::ProcessPath) @Arguments 2>&1
+        $LASTEXITCODE | Should -Not -Be 0
+        $Report | Should -Not -Exist
     }
 
     It 'accepts a single explicitly selected PowerShell test script' {

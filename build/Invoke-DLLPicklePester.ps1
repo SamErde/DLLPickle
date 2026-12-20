@@ -71,11 +71,16 @@ try {
     }
 
     # Pester 5.7.1 Find-File filters multi-item matches but accepts a single named script.
-    $Items = @(Get-Item -Path $TestPath)
+    $Items = if ([WildcardPattern]::ContainsWildcardCharacters($TestPath) -and -not (Test-Path -Path $TestPath)) {
+        # Pester searches below an unmatched pattern. A missing literal must still fail.
+        Get-ChildItem -Path $TestPath -Recurse -File -Filter '*.Tests.ps1'
+    } else {
+        Get-Item -Path $TestPath
+    }
     $Files = @(foreach ($Item in $Items) {
             if ($Item.PSIsContainer) {
                 Get-ChildItem -LiteralPath $Item.FullName -File -Recurse -Filter '*.Tests.ps1'
-            } elseif ($Items.Count -eq 1 -or $Item.Name -like '*.Tests.ps1') {
+            } elseif (@($Items).Count -eq 1 -or $Item.Name -like '*.Tests.ps1') {
                 $Item
             }
         })
