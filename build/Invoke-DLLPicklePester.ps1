@@ -70,11 +70,13 @@ try {
         Write-Host 'Excluding LiveRepro tests. Set DLLPICKLE_RUN_LIVE_REPRO=1 to include them.'
     }
 
-    $Files = @(Get-Item -Path $TestPath | ForEach-Object {
-            if ($_.PSIsContainer) {
-                Get-ChildItem -LiteralPath $_.FullName -File -Recurse -Filter '*.Tests.ps1'
-            } else {
-                $_
+    # Pester 5.7.1 Find-File filters multi-item matches but accepts a single named script.
+    $Items = @(Get-Item -Path $TestPath)
+    $Files = @(foreach ($Item in $Items) {
+            if ($Item.PSIsContainer) {
+                Get-ChildItem -LiteralPath $Item.FullName -File -Recurse -Filter '*.Tests.ps1'
+            } elseif ($Items.Count -eq 1 -or $Item.Name -like '*.Tests.ps1') {
+                $Item
             }
         })
     $TestResults = Invoke-Pester -Configuration $PesterConfiguration

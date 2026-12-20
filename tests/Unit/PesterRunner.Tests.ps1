@@ -17,6 +17,31 @@ Describe 'Isolated Pester exit status' -Tag Unit {
         )
     }
 
+    It 'discovers only test files in a mixed wildcard expansion' {
+        $Nested = New-Item (Join-Path $Suite 'nested') -ItemType Directory
+        Set-Content (Join-Path $Nested 'Green.Tests.ps1') $Green
+        Set-Content (Join-Path $Suite 'helper.ps1') "throw 'helper is not a test'"
+        # Keep the wildcard inside one named argument so Unix native argument expansion
+        # cannot pass just the first matching item as TestPath.
+        $Wildcard = Join-Path $Suite '*'
+        $WildcardArguments = @(
+            '-NoProfile', '-NonInteractive', '-File', $Runner, "-TestPath:$Wildcard"
+            '-RequiredPesterVersion', $Version, '-SummaryPath', $Summary, '-TestResultPath', $Report
+        )
+        $Output = & ([Environment]::ProcessPath) @WildcardArguments 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($Output -join ' ')
+        ([xml](Get-Content $Report -Raw)).SelectNodes('//test-case').name | Should -Be 'control.actually runs'
+    }
+
+    It 'accepts a single explicitly selected PowerShell test script' {
+        $ScriptPath = Join-Path $Suite 'control.ps1'
+        Set-Content $ScriptPath $Green
+        $Arguments[$Arguments.IndexOf('-TestPath') + 1] = $ScriptPath
+        $Output = & ([Environment]::ProcessPath) @Arguments 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($Output -join ' ')
+        (Get-Content $Summary -Raw | ConvertFrom-Json).PassedCount | Should -Be 1
+    }
+
     It 'rejects <Fault> beside a passing case' -ForEach @(
         @{ Fault = 'discovery failure'; Body = "Describe 'broken' {"; Counter = 'FailedContainersCount' }
         @{ Fault = 'block failure'; Body = "Describe 'block' { AfterAll { throw 'broken' }; It 'runs' { } }"; Counter = 'FailedBlocksCount' }
@@ -122,6 +147,10 @@ Copy-Item "$PSCommandPath.xml" $TestResultPath
         @{ Fault = 'absent results'; Mode = 'absent'; Task = 'IntegrationTest'; Reason = 'summary file' }
         @{ Fault = 'missing XML'; Mode = 'missing'; Task = 'IntegrationTest'; Reason = 'test report' }
         @{ Fault = 'modified XML'; Mode = 'modified'; Task = 'IntegrationTest'; Reason = 'test report' }
+        @{ Fault = 'empty XML root'; Mode = 'empty'; Task = 'IntegrationTest'; Reason = 'inconsistent NUnit' }
+        @{ Fault = 'missing case'; Mode = 'dropped'; Task = 'IntegrationTest'; Reason = 'inconsistent NUnit' }
+        @{ Fault = 'contradictory case'; Mode = 'failed'; Task = 'IntegrationTest'; Reason = 'inconsistent NUnit' }
+        @{ Fault = 'incorrect total'; Mode = 'total'; Task = 'IntegrationTest'; Reason = 'inconsistent NUnit' }
         @{ Fault = 'missing coverage'; Mode = 'coverage'; Task = 'Test'; Reason = 'coverage' }
     ) {
         Set-Content "$Child.mode" $Mode
@@ -130,10 +159,22 @@ param($SummaryPath, $TestResultPath, $RunId)
 'child stdout'
 $Mode = Get-Content "$PSCommandPath.mode"
 if ($Mode -eq 'absent') { exit 0 }
-Set-Content $TestResultPath '<test-results />'
+$Case = '<test-case name="control.actually runs" executed="True" result="Success" success="True" />'
+if ($Mode -eq 'dropped') { $Case = '' }
+if ($Mode -eq 'failed') { $Case = $Case.Replace('Success', 'Failure') }
+$Xml = '<test-results total="1" errors="0" failures="0" not-run="0" inconclusive="0" ignored="0" skipped="0" invalid="0">' +
+    '<test-suite name="control" result="Success" executed="True" success="True"><results>' + $Case +
+    '</results></test-suite></test-results>'
+if ($Mode -eq 'empty') { $Xml = '<test-results />' }
+if ($Mode -eq 'total') { $Xml = $Xml.Replace('total="1"', 'total="2"') }
+Set-Content $TestResultPath $Xml
 @{
     RunId = $RunId
     Result = 'Passed'
+    PesterResult = 'Passed'
+    NotRunCount = 0
+    SkippedCount = 0
+    InconclusiveCount = 0
     PassedCount = 1
     FailedCount = 0
     FailedBlocksCount = 0

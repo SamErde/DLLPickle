@@ -246,6 +246,26 @@ function Invoke-IsolatedPester {
         (Get-FileHash -LiteralPath $TestResultPath).Hash -ne $Summary.ReportHash) {
         throw 'Missing or inconsistent Pester test report.'
     }
+    # A matching hash alone cannot show that the report contains the claimed results.
+    # NUnitXML omits excluded tests and writes skips as Ignored.
+    [xml]$Report = Get-Content -LiteralPath $TestResultPath -Raw
+    $Root = $Report.SelectSingleNode('/test-results')
+    $Cases = $Report.SelectNodes('//test-case')
+    $Rows = '/test-results/test-suite//results/test-case'
+    $Passed = $Report.SelectNodes($Rows + '[@result="Success" and @executed="True" and @success="True"]')
+    $Skipped = $Report.SelectNodes($Rows + '[@result="Ignored" and @executed="False" and @success="False"]')
+    if ($Summary.SkippedCount -isnot [long] -or $Summary.NotRunCount -isnot [long] -or
+        $Summary.NotRunCount -lt 0 -or (-not $ExcludeLiveRepro -and $Summary.NotRunCount -ne 0) -or
+        $Summary.InconclusiveCount -isnot [long] -or $Summary.InconclusiveCount -ne 0 -or $null -eq $Root -or
+        $Root.GetAttribute('total') -cne [string]$Cases.Count -or
+        $Root.GetAttribute('not-run') -cne [string]$Summary.NotRunCount -or
+        $Root.GetAttribute('skipped') -cne [string]$Summary.SkippedCount -or
+        $Root.GetAttribute('errors') -cne '0' -or $Root.GetAttribute('failures') -cne '0' -or
+        $Root.GetAttribute('inconclusive') -cne '0' -or $Root.GetAttribute('invalid') -cne '0' -or
+        $Root.GetAttribute('ignored') -cne '0' -or $Cases.Count -ne $Passed.Count + $Skipped.Count -or
+        $Passed.Count -ne $Summary.PassedCount -or $Skipped.Count -ne $Summary.SkippedCount) {
+        throw 'Missing or inconsistent NUnit test results.'
+    }
     $Coverage = $Summary.CodeCoverage
     if ($EnableCodeCoverage -and (
             $Coverage.CommandsAnalyzedCount -isnot [long] -or $Coverage.CommandsExecutedCount -isnot [long] -or
