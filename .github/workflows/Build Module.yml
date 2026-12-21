@@ -160,6 +160,188 @@ jobs:
         ref: ${{ inputs.ref || github.ref }}
         persist-credentials: false
 
+    - &mt_prepare
+      name: Prepare synthetic Mac transport
+      id: mt_prepare
+      if: &mt_scope >-
+        always() && runner.os == 'macOS' && github.event_name == 'pull_request' &&
+        github.repository == 'SamErde/DLLPickle' && github.repository_id == '1015353623' &&
+        github.event.pull_request.head.repo.id == 1015353623 && github.head_ref == 'codex/273-mac-transport' &&
+        github.base_ref == 'main' && github.run_attempt == '1' && inputs.ref == '' &&
+        github.actor == 'SamErde' &&
+        github.workflow_ref == format('SamErde/DLLPickle/.github/workflows/Build Module.yml@{0}', github.ref)
+      continue-on-error: true
+      timeout-minutes: 1
+      shell: /usr/bin/python3 -I {0}
+      env:
+        PHASE: prepare
+        JOB_META: ${{ toJSON(job) }}
+        CELL: ${{ toJSON(matrix) }}
+        HEAD_ID: ${{ github.event.pull_request.head.sha }}
+      run: &mt_driver |
+        # One job-local protocol. Never use the ConsumerHome proof or a returned path.
+        import hashlib, json, os, pathlib, re, secrets, shutil, stat, subprocess, sys, time
+        E = os.environ
+        P = pathlib.Path
+        phase = E["PHASE"]
+        lanes = {'e08a6f61a63f9ebde5f753a4eb57885d5641307b': 'A', '17d051c3d414e93e3cbc17dcd47af15d7a6e3af1': 'B', '0c21c7404e530d17135958e50100673773af20de': 'C'}
+        hosts = {"default":"7.6.11|10.0.16|Arm64", "7.4.21":"7.4.21|8.0.32|X64",
+                 "7.5.12":"7.5.12|9.0.21|X64", "7.6.7":"7.6.7|10.0.13|X64"}
+        fixture = "tests/Unit/MacTransport.Tests.ps1"
+        workflow = ".github/workflows/Build Module.yml"
+        def check(ok):
+            if not ok:
+                raise ValueError("transport rejected")
+        def git(*args):
+            return subprocess.check_output(["/usr/bin/git", *args], stderr=subprocess.DEVNULL)
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+        def output(name, value):
+            check(not re.search(r"[\r\n]", value))
+            with open(E["GITHUB_OUTPUT"], "a") as out:
+                print(name + "=" + value, file=out)
+        def identity(item):
+            return [item.st_dev, item.st_ino]
+        def owned(s, directory):
+            check(s.st_uid == os.getuid() and stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600))
+            check(stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode) and s.st_nlink == 1)
+        def pin(path, entries):
+            s = path.lstat()
+            owned(s, True)
+            check(sorted(os.listdir(path)) == entries)
+            return identity(s)
+        def read(path):
+            before = path.lstat()
+            owned(before, False)
+            check(0 < before.st_size <= 262144)
+            fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                current = os.fstat(fd)
+                owned(current, False)
+                check(identity(before) == identity(current))
+                data = stream.read(262145)
+                check(len(data) == current.st_size == before.st_size)
+                check(identity(path.lstat()) == identity(current))
+            return data, identity(current)
+        def checkout():
+            head = git("rev-parse","HEAD").decode().strip()
+            check(head == E["GITHUB_SHA"] and re.fullmatch("[0-9a-f]{40}", head))
+            parents = [s[7:].decode() for s in git("cat-file","commit",head).split(b"\n\n")[0].splitlines() if s.startswith(b"parent ")]
+            check(parents == ["20bf416183c45115420ff1dcb8cd397b8ba1e2c5", E["HEAD_ID"]])
+            check(not git("status","--porcelain=v1","--untracked-files=all"))
+            paths, rows = set(), []
+            for row in git("ls-tree","-rz",head).split(b"\0")[:-1]:
+                meta, path = row.split(b"\t",1)
+                name = path.decode()
+                check(name.casefold() not in paths)
+                paths.add(name.casefold())
+                if name not in (fixture, workflow):
+                    rows.append(row + b"\0")
+                else:
+                    check(meta.startswith(b"100644 blob "))
+            check(sha(b"".join(sorted(rows))) == "81875766179c63aa21c3d84a8851a50c1f40367eb923f726fa7c0e1477a16882")
+            return lanes[git("rev-parse","HEAD:" + fixture).decode().strip()]
+        def run():
+            check(sys.platform == "darwin" and os.getuid() != 0)
+            temp = P(E["RUNNER_TEMP"])
+            check(str(temp)==E["RUNNER_TEMP"] and temp.is_absolute() and temp.resolve(strict=True) == temp)
+            check(re.fullmatch(r"/[A-Za-z0-9_./-]+",str(temp)))
+            check(not any(p.startswith(".") for p in temp.parts))
+            check(temp.stat().st_uid == os.getuid() and not temp.stat().st_mode & 0o022)
+            check(temp != P.cwd() and temp not in P.cwd().parents and P.cwd() not in temp.parents)
+            if phase == "prepare":
+                pr = json.loads(P(E["GITHUB_EVENT_PATH"]).read_bytes())
+                pull = pr["pull_request"]
+                check(pr["sender"]["login"] == E["GITHUB_ACTOR"] == "SamErde")
+                check(pull["user"]["login"] == "SamErde" and pull["base"]["ref"] == "main")
+                check(pull["base"]["sha"] == "20bf416183c45115420ff1dcb8cd397b8ba1e2c5")
+                check(pull["head"]["ref"] == "codex/273-mac-transport" and pull["head"]["sha"] == E["HEAD_ID"])
+                check(pull["head"]["repo"]["id"] == pull["base"]["repo"]["id"] == 1015353623)
+                ref = "refs/pull/" + str(pr["number"]) + "/merge"
+                check(E["GITHUB_REF"] == ref and E["GITHUB_RUN_ATTEMPT"] == "1")
+                job, cell = json.loads(E["JOB_META"]), json.loads(E["CELL"])
+                check(E["GITHUB_WORKFLOW_REF"] == "SamErde/DLLPickle/" + workflow + "@" + ref == job["workflow_ref"])
+                check(E["GITHUB_WORKFLOW_SHA"] == job["workflow_sha"] == E["GITHUB_SHA"])
+                lane = checkout()
+                check(pr["action"] == ("opened" if lane == "A" else "synchronize"))
+                profile = cell.get("powerShellVersion","default")
+                check(profile in hosts and E["RUNNER_ARCH"] == ("ARM64" if profile=="default" else "X64"))
+                if profile == "default":
+                    check(cell["os"] == "macos-latest" and E["GITHUB_JOB"] == "build")
+                else:
+                    check(cell["runner"] == "macos-15-intel" and E["GITHUB_JOB"] == "runtime-tests")
+                    check(cell["platform"] == "macos" and cell["architecture"] == "x64")
+                nonce = secrets.token_hex(16)
+                root = temp / ("mt273-" + nonce)
+                root.mkdir(mode=0o700)
+                src, dst = root / "in", root / "out"
+                src.mkdir(mode=0o700)
+                dst.mkdir(mode=0o700)
+                ids = [pin(root,["in","out"]),pin(src,[]),pin(dst,[])]
+                state = [nonce, profile, lane, ids, time.monotonic(), identity(temp.lstat())]
+            else:
+                state = json.loads(E["STATE"])
+                nonce, profile, lane, ids, start, anchor = state
+                check(anchor == identity(temp.lstat()))
+                check(re.fullmatch("[0-9a-f]{32}",nonce) and profile in hosts and lane in ("A","B","C"))
+                root = temp / ("mt273-" + nonce)
+                src, dst = root / "in", root / "out"
+            invocation = "|".join([E["GITHUB_RUN_ID"],"1",profile,E["GITHUB_SHA"],nonce])
+            leaf = dst / "synthetic.txt"
+            if phase == "prepare":
+                output("state", json.dumps(state, separators=(",",":")))
+                output("invocation",invocation)
+                output("binding",":".join(map(str,[os.getuid(),*state[-1],*ids[0],*ids[1]])))
+                output("profile",profile)
+                return
+            check(E["PREP"] == "success" and pin(root,["in","out"]) == ids[0])
+            check(pin(src,["record"]) == ids[1])
+            payload, producer = read(src / "record")
+            disposition = "withhold" if lane == "C" else "publish"
+            exe = shutil.which("pwsh") if profile == "default" else E["DLLPICKLE_TEST_PWSH"]
+            exe_hash = sha(P(exe).read_bytes())
+            expected = f"MT1|{invocation}|{hosts[profile]}|{exe_hash}|{disposition}|1:attempt:3|2:ack:2|3:complete:1"
+            check(payload == expected.encode("ascii"))
+            if phase == "observe":
+                check(0 <= time.monotonic()-start < 1080)
+                check(pin(dst,[]) == ids[2])
+                produced = None
+                if lane != "C":
+                    fd = os.open(leaf,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                    with os.fdopen(fd,"wb") as f:
+                        f.write(payload)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    data, produced = read(leaf)
+                    check(data == payload and produced != producer)
+                check(pin(dst,[] if lane=="C" else [leaf.name]) == ids[2])
+                print("MT273 observed",lane,profile,nonce,exe_hash,len(payload),sha(payload),disposition)
+                output("objects",json.dumps([producer,produced]))
+                output("file",str(leaf))
+                output("safe","yes")
+                return
+            check(phase == "final" and E["OBS"] == "success" and E["SAFE"] == "yes")
+            original, staged = json.loads(E["OBJECTS"])
+            check(producer == original and pin(dst,[] if lane=="C" else [leaf.name]) == ids[2])
+            check((staged is None) == (lane=="C"))
+            if staged is not None:
+                check(read(leaf) == (payload,staged))
+                leaf.unlink()
+            (src / "record").unlink()
+            src.rmdir()
+            dst.rmdir()
+            root.rmdir()
+            check(E["UPLOAD"] in ("success","failure","skipped","cancelled"))
+            print("MT273 terminal",lane,profile,sha(payload),E["UPLOAD"],E["ARTIFACT"] or "-",E["DIGEST"] or "-")
+            check(E["UPLOAD"] == "success")
+            check(re.fullmatch("[1-9][0-9]*",E["ARTIFACT"]) and re.fullmatch("[a-f0-9]{64}",E["DIGEST"]))
+            check(staged is not None)
+        try:
+            run()
+        except Exception:
+            print("::error::MT273 rejected " + phase)
+            sys.exit(1)
+
     # Install the exact .NET SDK pinned by global.json so the build does not depend on the runner image.
     - name: Setup .NET
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -186,6 +368,9 @@ jobs:
       run: ./tools/Invoke-DLLPickleBuild.ps1
 
     - name: Test and Build (Linux/macOS)
+      env:
+        MT_BINDING: ${{ steps.mt_prepare.outcome == 'success' && steps.mt_prepare.outputs.binding || '' }}
+        MT_INVOCATION: ${{ steps.mt_prepare.outcome == 'success' && steps.mt_prepare.outputs.invocation || '' }}
       if: runner.os != 'Windows'
       shell: pwsh
       run: ./tools/Invoke-DLLPickleBuild.ps1 -Task BuildCrossPlatform
@@ -285,6 +470,32 @@ jobs:
         path: ./artifacts/testOutput
         if-no-files-found: warn
 
+    - &mt_observe
+      name: Validate synthetic Mac record
+      id: mt_observe
+      if: *mt_scope
+      continue-on-error: true
+      timeout-minutes: 1
+      shell: /usr/bin/python3 -I {0}
+      env:
+        PHASE: observe
+        PREP: ${{ steps.mt_prepare.outcome }}
+        STATE: ${{ steps.mt_prepare.outputs.state }}
+      run: *mt_driver
+
+    - &mt_upload
+      name: Capture one synthetic Mac record
+      id: mt_upload
+      if: always() && steps.mt_observe.outcome == 'success' && steps.mt_observe.outputs.safe == 'yes'
+      continue-on-error: true
+      timeout-minutes: 1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: mt273-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.mt_prepare.outputs.profile }}
+        path: ${{ steps.mt_observe.outputs.file }}
+        if-no-files-found: error
+        retention-days: 14
+
     - name: Upload package policy reports
       if: always() && runner.os == 'Windows'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -309,6 +520,24 @@ jobs:
         path: ./module/DLLPickle
         if-no-files-found: warn
 
+    - &mt_final
+      name: Enforce synthetic Mac transport
+      id: mt_final
+      if: *mt_scope
+      timeout-minutes: 1
+      shell: /usr/bin/python3 -I {0}
+      env:
+        PHASE: final
+        PREP: ${{ steps.mt_prepare.outcome }}
+        STATE: ${{ steps.mt_prepare.outputs.state }}
+        OBS: ${{ steps.mt_observe.outcome }}
+        SAFE: ${{ steps.mt_observe.outputs.safe }}
+        OBJECTS: ${{ steps.mt_observe.outputs.objects }}
+        UPLOAD: ${{ steps.mt_upload.outcome }}
+        ARTIFACT: ${{ steps.mt_upload.outputs.artifact-id }}
+        DIGEST: ${{ steps.mt_upload.outputs.artifact-digest }}
+      run: *mt_driver
+
   runtime-tests:
     name: PowerShell ${{ matrix.powerShellVersion }} on ${{ matrix.platform }}
     needs: runtime-matrix
@@ -326,6 +555,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
+
+      - *mt_prepare
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -383,6 +614,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run unit tests in a fresh exact-runtime process
+        env:
+          MT_BINDING: ${{ steps.mt_prepare.outcome == 'success' && steps.mt_prepare.outputs.binding || '' }}
+          MT_INVOCATION: ${{ steps.mt_prepare.outcome == 'success' && steps.mt_prepare.outputs.invocation || '' }}
         shell: pwsh
         run: |
           $env:PSModulePath = $env:DLLPICKLE_TEST_PSMODULEPATH
@@ -396,6 +630,9 @@ jobs:
           path: artifacts/testOutput/PesterTests.xml
           if-no-files-found: error
           retention-days: 14
+
+      - *mt_observe
+      - *mt_upload
 
       - name: Build, package, and run integration regressions in a fresh exact-runtime process
         shell: pwsh
@@ -441,6 +678,8 @@ jobs:
             artifacts/testOutput/*.xml
           if-no-files-found: warn
           retention-days: 14
+
+      - *mt_final
 
   dependency-change-report:
     name: Per-TFM dependency change report
