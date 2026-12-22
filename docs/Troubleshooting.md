@@ -39,8 +39,27 @@ preload. The source module skips its automatic update lookup and keeps
 configuration commands available. Use `Get-DPConfig -ErrorAction Stop` to
 avoid mistaking fallback defaults for saved preferences.
 
-Back up `DLLPickle/config.json` under your application data folder. Repair
-the file to keep future settings, or replace it if you can discard them.
+Back up `DLLPickle/config.json` under your roaming ApplicationData folder
+on Windows. On Linux and macOS the base directory is an absolute
+`$XDG_CONFIG_HOME`, or `$HOME/.config` for an unset, empty or relative value.
+Use an absolute path without backslashes on Unix. PowerShell can interpret a
+literal backslash as a separator and select a different profile. DLLPickle
+reports a read error and refuses to save through an ambiguous path.
+
+On macOS, Gallery 2.4.0 uses `~/Library/Application Support/DLLPickle/config.json`
+on .NET 8 and later. Without a valid override, unreleased main reads that
+file only if the new file is missing. A partial save writes the new file
+and leaves the old one intact. Repair an invalid file at the path reported
+by the read error, or use `-Reset` to start over at the new path.
+
+**Before importing on macOS with an absolute override**, check
+`$XDG_CONFIG_HOME/DLLPickle/config.json`. That profile ignores the legacy
+file, including its update opt-out and exclusions. To retain those settings,
+create the destination directories privately (mode `0700` for new directories)
+and copy the legacy file there with its permissions before the first import.
+If a destination file exists, back it up and reconcile the settings instead
+of overwriting it. Verify the saved preferences before preload.
+
 Use a trusted per-user directory that other users cannot modify or redirect.
 If a Windows audit policy applies explicit rules to this file, ask your
 administrator to handle changes. The setter can lose those rules on replacement.

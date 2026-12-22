@@ -4,7 +4,11 @@
     Sets DLLPickle configuration options.
 
     .DESCRIPTION
-    Saves preferences in DLLPickle/config.json under the current user's application data folder.
+    Saves DLLPickle/config.json under roaming ApplicationData on Windows. On Linux and macOS
+    the base is an absolute XDG_CONFIG_HOME or, if unset, empty or relative, $HOME/.config.
+    Missing Unix directories are created with mode 0700. Existing permissions are unchanged.
+    On macOS without a valid override, a partial update uses ~/Library/Application Support/DLLPickle/config.json
+    if the primary file is missing. It writes only the new path. An absolute override isolates the profile.
     Supply at least one preference or -Reset. A partial update preserves other preferences and
     unknown JSON values. It stops if the existing file cannot be read or validated.
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
@@ -127,13 +131,9 @@
             throw 'Supply at least one preference or use -Reset to restore defaults.'
         }
 
-        # Define configuration paths using .NET for cross-platform compatibility
-        $AppData = [System.Environment]::GetFolderPath(
-            [System.Environment+SpecialFolder]::ApplicationData,
-            [System.Environment+SpecialFolderOption]::DoNotVerify
-        )
-        $ConfigDir = Join-Path -Path $AppData -ChildPath 'DLLPickle'
-        $ConfigFile = Join-Path -Path $ConfigDir -ChildPath 'config.json'
+        $Paths = Get-DPConfigPath
+        $ConfigDir = $Paths.Directory
+        $ConfigFile = $Paths.File
 
         if ($PSBoundParameters.ContainsKey('SkipLibraries')) {
             $Seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -160,8 +160,9 @@
             $CurrentSettings = Get-DPDefaultConfig
         } else {
             try {
-                $CurrentSettings = Read-DPConfigFile -LiteralPath $ConfigFile -UnknownProperties $UnknownProperties
+                $CurrentSettings = Read-DPConfigFile -LiteralPath $ConfigFile -LegacyPath $Paths.LegacyFile -UnknownProperties $UnknownProperties
             } catch {
+                $ConfigFile = $_.Exception.Data['DPConfigPath'] ?? $ConfigFile
                 $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
                     [System.InvalidOperationException]::new(
                         "Failed to load configuration from '$ConfigFile'.",
@@ -190,7 +191,21 @@
         if (-not (Test-Path -LiteralPath $ConfigDir -PathType Container)) {
             Write-Verbose "Creating configuration directory at '$ConfigDir'."
             try {
-                New-Item -ItemType Directory -Path $ConfigDir -Force -WhatIf:$false -Confirm:$false -ErrorAction Stop | Out-Null
+                if ($IsWindows) {
+                    $null = [IO.Directory]::CreateDirectory($ConfigDir)
+                } else {
+                    # The Unix creation mode applies only to the leaf. Create each missing level privately.
+                    $Mode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute
+                    $Missing = [Collections.Generic.Stack[string]]::new()
+                    $Directory = [IO.DirectoryInfo]::new($ConfigDir)
+                    while ($null -ne $Directory -and -not $Directory.Exists) {
+                        $Missing.Push($Directory.FullName)
+                        $Directory = $Directory.Parent
+                    }
+                    foreach ($Path in $Missing) {
+                        $null = [IO.Directory]::CreateDirectory($Path, $Mode)
+                    }
+                }
             } catch {
                 $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
                     [System.InvalidOperationException]::new(

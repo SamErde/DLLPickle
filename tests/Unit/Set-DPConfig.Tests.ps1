@@ -1,4 +1,5 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPConfigPath.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigContent.ps1"
@@ -36,7 +37,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
     Context 'When no configuration file exists' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $false }
-            Mock -CommandName New-Item -MockWith { [PSCustomObject]@{ FullName = 'mock' } }
+            $PreferenceDir = Join-Path $PreferenceDir 'missing'
             Mock -CommandName Write-DPConfigContent -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
         }
@@ -49,7 +50,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
             $Result.ShowLogo | Should -BeFalse
             @($Result.SkipLibraries | Where-Object { $null -ne $_ }) | Should -HaveCount 0
 
-            Assert-MockCalled -CommandName New-Item -Times 1 -Exactly
+            [IO.Directory]::Exists($PreferenceDir) | Should -BeTrue
             Assert-MockCalled -CommandName Write-DPConfigContent -Times 1 -Exactly
         }
 

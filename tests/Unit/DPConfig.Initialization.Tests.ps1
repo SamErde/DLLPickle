@@ -5,10 +5,15 @@ BeforeAll {
     Copy-Item "$Source/DLLPickle.psm1" $ModulePath
     $null = New-Item "$TestDrive/Public", "$TestDrive/Private" -ItemType Directory
     Copy-Item "$Source/Public/*-DPConfig.ps1" "$TestDrive/Public"
-    Copy-Item "$Source/Private/Get-DPDefaultConfig.ps1", "$Source/Private/Read-DPConfigFile.ps1", "$Source/Private/Write-DPConfigContent.ps1", "$Source/Private/Write-DPConfigFile.ps1", "$Source/Private/Test-DPVersion.ps1" "$TestDrive/Private"
+    Copy-Item "$Source/Private/Get-DPConfigPath.ps1", "$Source/Private/Get-DPDefaultConfig.ps1", "$Source/Private/Read-DPConfigFile.ps1", "$Source/Private/Write-DPConfigContent.ps1", "$Source/Private/Write-DPConfigFile.ps1", "$Source/Private/Test-DPVersion.ps1" "$TestDrive/Private"
     Set-Content "$TestDrive/Private/Offline.ps1" -Value '
         function Join-Path($Path, $ChildPath) {
-            if ($ChildPath -eq "DLLPickle") { return $PSScriptRoot }
+            if ($ChildPath -eq "DLLPickle") {
+                if ($IsMacOS -and $Path -eq [Environment]::GetFolderPath("ApplicationData", "DoNotVerify")) {
+                    return "$PSScriptRoot/legacy"
+                }
+                return $PSScriptRoot
+            }
             Microsoft.PowerShell.Management\Join-Path -Path $Path -ChildPath $ChildPath
         }
         function Get-Module($Name, [switch]$ListAvailable) {
@@ -23,6 +28,22 @@ BeforeAll {
 Describe 'Source module initialization' -Tag Unit {
     AfterEach {
         Remove-Module OfflinePreferences -Force -ErrorAction SilentlyContinue
+    }
+
+    if ($IsMacOS) {
+        It 'suppresses automatic lookup for invalid legacy macOS preferences without migrating on import' {
+            $Previous = $env:XDG_CONFIG_HOME
+            try {
+                $env:XDG_CONFIG_HOME = $null
+                $null = New-Item "$TestDrive/Private/legacy" -ItemType Directory
+                Set-Content "$TestDrive/Private/legacy/config.json" -Value '{invalid'
+                Import-Module $ModulePath -Force -ErrorAction Stop
+                "$TestDrive/Private/lookup" | Should -Not -Exist
+                "$TestDrive/Private/config.json" | Should -Not -Exist
+            } finally {
+                $env:XDG_CONFIG_HOME = $Previous
+            }
+        }
     }
 
     It 'skips automatic lookup on invalid preferences and keeps reset available' {

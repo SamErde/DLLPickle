@@ -106,8 +106,18 @@ an empty array in both versions.
 
 ## NOTES
 
-Configuration is stored per user under the application data profile in
-`DLLPickle/config.json`.
+On unreleased main, Windows reads `DLLPickle/config.json` under the current
+user's roaming ApplicationData folder. Linux and macOS use an absolute
+`$XDG_CONFIG_HOME` or, when unset, empty or relative, `$HOME/.config` as
+the base directory. A literal backslash in the Unix root causes a read
+error because PowerShell can interpret it as a separator. There is no
+system-wide settings merge.
+
+On macOS, only when there is no valid override and the primary file is
+missing, the getter checks `~/Library/Application Support/DLLPickle/config.json`.
+A read never creates or moves files. An invalid or inaccessible primary
+file raises the usual read error. See [configuration recovery](../Troubleshooting.md#configuration-recovery)
+before importing with an existing override.
 
 ## RELATED LINKS
 

@@ -26,9 +26,25 @@ Set-DPConfig [[-CheckForUpdates] <bool>] [[-ShowLogo] <bool>] [[-SkipLibraries] 
 
 ## DESCRIPTION
 
-Saves the current user's preferences in `DLLPickle/config.json` under the
-application data folder. A missing file starts with update checks and the
-logo enabled and an empty skip list.
+Saves the current user's preferences in `DLLPickle/config.json`. If no
+preferences exist, the defaults enable update checks and the logo and
+use an empty skip list.
+
+On unreleased main, Windows uses the roaming ApplicationData folder.
+Linux and macOS follow the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/)
+for user settings. An absolute `$XDG_CONFIG_HOME` selects the base directory.
+An unset, empty or relative value selects `$HOME/.config`. The setter
+requests mode `0700` for each missing Unix directory and leaves existing
+directory permissions unchanged. Unix roots containing a literal backslash
+are rejected because PowerShell can redirect them to a different location.
+
+On macOS without a valid override, the first partial update uses
+`~/Library/Application Support/DLLPickle/config.json` if the primary file
+is missing. It preserves unknown values and writes only the new file.
+`-Reset` ignores both files and writes defaults with any requested overrides
+to the new path. Neither operation changes the legacy file. See
+[configuration recovery](../Troubleshooting.md#configuration-recovery)
+before importing with an absolute override.
 
 **Unreleased main** requires a preference or `-Reset`. If a script used a
 bare `Set-DPConfig` to initialize a missing file, use `Set-DPConfig -Reset`

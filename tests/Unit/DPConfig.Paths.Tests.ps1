@@ -1,0 +1,175 @@
+BeforeAll {
+    $Source = "$PSScriptRoot/../../src/DLLPickle"
+    . "$Source/Private/Get-DPConfigPath.ps1"
+    . "$Source/Private/Get-DPDefaultConfig.ps1"
+    . "$Source/Private/Read-DPConfigFile.ps1"
+    . "$Source/Private/Write-DPConfigContent.ps1"
+    . "$Source/Private/Write-DPConfigFile.ps1"
+    . "$Source/Public/Get-DPConfig.ps1"
+    . "$Source/Public/Set-DPConfig.ps1"
+}
+
+Describe 'Per-user configuration paths' -Tag Unit {
+    BeforeEach {
+        $script:PreviousHome = $env:HOME
+        $script:PreviousXdg = $env:XDG_CONFIG_HOME
+        $FixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $null = [IO.Directory]::CreateDirectory($FixtureRoot)
+        $FixtureNativeDir = Join-Path $FixtureRoot 'Application Support/DLLPickle'
+        $script:LegacyFile = Join-Path $FixtureNativeDir 'config.json'
+        $script:DefaultDir = Join-Path $FixtureRoot '.config/DLLPickle'
+        $Override = Join-Path $FixtureRoot 'profiles/space [one]'
+        $env:XDG_CONFIG_HOME = $Override
+        if (-not $IsWindows) { $env:HOME = $FixtureRoot }
+        $Native = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
+        # Redirect native profile paths and never let an unexpected lookup reach a real profile.
+        Mock Join-Path {
+            if (($IsWindows -or $IsMacOS) -and [string]$Path -ceq $Native) { return $FixtureNativeDir }
+            if ([string]$Path -cnotin @($Override, [IO.Path]::Combine($FixtureRoot, '.config'))) {
+                throw 'Unexpected configuration root.'
+            }
+            [IO.Path]::Combine([string]$Path, $ChildPath)
+        } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
+    }
+
+    AfterEach {
+        $env:XDG_CONFIG_HOME = $PreviousXdg
+        $env:HOME = $PreviousHome
+    }
+
+    if (-not $IsWindows) {
+        It 'uses a literal absolute XDG override and privately creates every missing directory after approval' {
+            $null = [IO.Directory]::CreateDirectory($FixtureNativeDir)
+            [IO.File]::WriteAllText($LegacyFile, '{"ShowLogo":false,"CheckForUpdates":false}')
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeTrue
+            Set-DPConfig -ShowLogo $false -WhatIf
+            [IO.Directory]::Exists("$FixtureRoot/profiles") | Should -BeFalse
+            Set-DPConfig -ShowLogo $false
+            foreach ($Path in "$FixtureRoot/profiles", $Override, "$Override/DLLPickle") {
+                [IO.File]::GetUnixFileMode($Path) | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
+            }
+            [IO.File]::Exists("$Override/DLLPickle/config.json") | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+
+        It 'refuses a Unix backslash that would redirect a read or write to another profile' {
+            $Override = "$FixtureRoot/profile\one"
+            $env:XDG_CONFIG_HOME = $Override
+            $Other = "$FixtureRoot/profile/one/DLLPickle"
+            foreach ($Base in $Override, "$FixtureRoot/profile/one") {
+                $null = [IO.Directory]::CreateDirectory("$Base/DLLPickle")
+                [IO.File]::WriteAllText("$Base/DLLPickle/config.json", '{"CheckForUpdates":false}')
+            }
+            $Failure = { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig' -PassThru
+            $Failure.Exception.InnerException.Message | Should -Match 'backslash'
+            { Set-DPConfig -Reset } | Should -Throw -ExpectedMessage '*backslash*'
+            [IO.File]::ReadAllText("$Other/config.json") | Should -BeExactly '{"CheckForUpdates":false}'
+            [IO.File]::ReadAllText("$Override/DLLPickle/config.json") | Should -BeExactly '{"CheckForUpdates":false}'
+        }
+
+        It 'does not treat an obstructed primary path as a missing configuration' {
+            $null = [IO.Directory]::CreateDirectory($Override)
+            [IO.File]::WriteAllText("$Override/DLLPickle", 'blocked')
+            { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig'
+            { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+            [IO.File]::ReadAllText("$Override/DLLPickle") | Should -BeExactly 'blocked'
+        }
+
+        It 'does not expand the configuration filename with a caller Resolve default' {
+            $PSDefaultParameterValues = @{ 'Join-Path:Resolve' = $true }
+            Set-DPConfig -Reset -ShowLogo $false -ErrorAction Stop
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+
+        It 'leaves the existing base and configuration directory permissions unchanged' {
+            $null = [IO.Directory]::CreateDirectory("$Override/DLLPickle")
+            [IO.File]::SetUnixFileMode($Override, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute')
+            [IO.File]::SetUnixFileMode("$Override/DLLPickle", [IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupExecute')
+            Set-DPConfig -Reset
+            [IO.File]::GetUnixFileMode($Override) | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute')
+            [IO.File]::GetUnixFileMode("$Override/DLLPickle") | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupExecute')
+        }
+
+        It 'uses HOME/.config when XDG_CONFIG_HOME is <Kind>' -ForEach @(
+            @{ Kind = 'unset'; Setting = $null }
+            @{ Kind = 'empty'; Setting = '' }
+            @{ Kind = 'relative'; Setting = 'relative-dir' }
+        ) {
+            $env:XDG_CONFIG_HOME = $Setting
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+            Set-DPConfig -CheckForUpdates $false -WhatIf
+            [IO.Directory]::Exists("$FixtureRoot/.config") | Should -BeFalse
+            Set-DPConfig -CheckForUpdates $false
+            [IO.File]::Exists("$DefaultDir/config.json") | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
+        }
+    } else {
+        It 'uses roaming ApplicationData despite an XDG override on Windows' {
+            Set-DPConfig -ShowLogo $false
+            [IO.File]::Exists($LegacyFile) | Should -BeTrue
+            [IO.Directory]::Exists($Override) | Should -BeFalse
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+    }
+
+    Context 'Legacy macOS preferences' {
+        BeforeEach {
+            $env:XDG_CONFIG_HOME = $null
+            $Primary = Join-Path $DefaultDir 'config.json'
+            if (-not $IsMacOS) {
+                # Exercise the same migration through both public commands on non-Apple hosts.
+                Mock Get-DPConfigPath { [PSCustomObject]@{ Directory = $DefaultDir; File = $Primary; LegacyFile = $LegacyFile } }
+            }
+            $null = [IO.Directory]::CreateDirectory($FixtureNativeDir)
+            $Legacy = '{"CheckForUpdates":false,"SkipLibraries":["Legacy.dll"],"Future":{"v":5}}'
+            [IO.File]::WriteAllText($LegacyFile, $Legacy)
+        }
+
+        It 'reads legacy preferences only until the first successful XDG save' {
+            $Old = Get-DPConfig -ErrorAction Stop
+            $Old.CheckForUpdates | Should -BeFalse
+            $Old.SkipLibraries | Should -Be @('Legacy.dll')
+            Set-DPConfig -ShowLogo $false -WhatIf
+            [IO.Directory]::Exists($DefaultDir) | Should -BeFalse
+            Set-DPConfig -ShowLogo $false
+            $Saved = [IO.File]::ReadAllText("$DefaultDir/config.json") | ConvertFrom-Json
+            $Saved.Future.v | Should -Be 5
+            $Saved.CheckForUpdates | Should -BeFalse
+            $Saved.SkipLibraries | Should -Be @('Legacy.dll')
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+            [IO.File]::ReadAllText($LegacyFile) | Should -BeExactly $Legacy
+        }
+
+        It 'reports the invalid legacy source and only resets the new file' {
+            $env:XDG_CONFIG_HOME = 'relative'
+            [IO.File]::WriteAllText($LegacyFile, '{invalid')
+            $Failure = { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig' -PassThru
+            $Failure.TargetObject | Should -BeExactly $LegacyFile
+            $Failure = { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig' -PassThru
+            $Failure.TargetObject | Should -BeExactly $LegacyFile
+            [IO.Directory]::Exists($DefaultDir) | Should -BeFalse
+            Set-DPConfig -Reset
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+            [IO.File]::ReadAllText($LegacyFile) | Should -BeExactly '{invalid'
+        }
+
+        It 'never falls back to legacy preferences for a <Kind> primary' -ForEach @(
+            @{ Kind = 'malformed' }
+            @{ Kind = 'denied' }
+        ) {
+            $null = [IO.Directory]::CreateDirectory($DefaultDir)
+            if ($Kind -eq 'denied') {
+                [IO.File]::WriteAllText($Primary, '{}')
+                Mock Get-Content { throw [UnauthorizedAccessException]::new('Denied') } -ParameterFilter { $LiteralPath -eq $Primary }
+            } else {
+                [IO.File]::WriteAllText($Primary, '{invalid')
+            }
+            $Bytes = [IO.File]::ReadAllBytes($Primary)
+            { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig'
+            { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+            [IO.File]::ReadAllBytes($Primary) | Should -Be $Bytes
+            [IO.File]::ReadAllText($LegacyFile) | Should -BeExactly $Legacy
+        }
+    }
+}

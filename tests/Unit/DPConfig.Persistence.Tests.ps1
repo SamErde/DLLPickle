@@ -1,4 +1,5 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPConfigPath.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigContent.ps1"
@@ -166,16 +167,25 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         $Saved.ShowLogo | Should -BeFalse
     }
 
-    It 'terminates on <Command> failure without returning a saved object' -ForEach @(
-        @{ Command = 'New-Item'; ErrorId = 'DPConfigDirectoryCreateFailed,Set-DPConfig' }
-        @{ Command = 'Write-DPConfigContent'; ErrorId = 'DPConfigWriteFailed,Set-DPConfig' }
-    ) {
-        Mock $Command { throw 'Access denied' }
+    It 'terminates on directory creation failure without returning a saved object' {
+        [IO.File]::WriteAllText($Directory, 'obstruction')
         $Output = [Collections.Generic.List[object]]::new()
         {
             Set-DPConfig -Reset -PassThru -ErrorAction SilentlyContinue 6>&1 |
                 ForEach-Object { $Output.Add($_) }
-        } | Should -Throw -ErrorId $ErrorId
+        } | Should -Throw -ErrorId 'DPConfigDirectoryCreateFailed,Set-DPConfig'
+        $Output.Count | Should -Be 0
+        [IO.File]::ReadAllText($Directory) | Should -BeExactly 'obstruction'
+        [IO.File]::Exists($File) | Should -BeFalse
+    }
+
+    It 'terminates on Write-DPConfigContent failure without returning a saved object' {
+        Mock Write-DPConfigContent { throw 'Access denied' }
+        $Output = [Collections.Generic.List[object]]::new()
+        {
+            Set-DPConfig -Reset -PassThru -ErrorAction SilentlyContinue 6>&1 |
+                ForEach-Object { $Output.Add($_) }
+        } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
         $Output.Count | Should -Be 0
         $File | Should -Not -Exist
     }

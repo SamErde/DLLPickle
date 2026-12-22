@@ -4,8 +4,11 @@
     Gets the current DLLPickle configuration.
 
     .DESCRIPTION
-    Reads the DLLPickle configuration from the current user's Application Data folder. If the configuration file does
-    not exist, cannot be read, or contains invalid JSON or invalid setting types, default configuration values are returned.
+    Reads DLLPickle/config.json under roaming ApplicationData on Windows. On Linux and macOS
+    the base is an absolute XDG_CONFIG_HOME or, if unset, empty or relative, $HOME/.config.
+    Only on macOS without a valid override, a missing primary file falls back to
+    ~/Library/Application Support/DLLPickle/config.json. Reading never migrates preferences.
+    Missing, unreadable or invalid configuration returns default values.
     The JSON root must be an object. Non-null CheckForUpdates and ShowLogo values must be booleans;
     non-null SkipLibraries must be an array of strings. Missing or null settings use defaults. Unknown settings are ignored.
     Setting names are case-insensitive; repeated recognized settings are rejected. Comments and trailing commas
@@ -28,16 +31,13 @@
     param()
 
     process {
-        $AppData = [System.Environment]::GetFolderPath(
-            [System.Environment+SpecialFolder]::ApplicationData,
-            [System.Environment+SpecialFolderOption]::DoNotVerify
-        )
-        $ConfigDir = Join-Path -Path $AppData -ChildPath 'DLLPickle'
-        $ConfigFile = Join-Path -Path $ConfigDir -ChildPath 'config.json'
-
+        $ConfigFile = 'DLLPickle/config.json'
         try {
-            return [PSCustomObject](Read-DPConfigFile -LiteralPath $ConfigFile)
+            $Paths = Get-DPConfigPath
+            $ConfigFile = $Paths.File
+            return [PSCustomObject](Read-DPConfigFile -LiteralPath $ConfigFile -LegacyPath $Paths.LegacyFile)
         } catch {
+            $ConfigFile = $_.Exception.Data['DPConfigPath'] ?? $ConfigFile
             $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
                 [System.InvalidOperationException]::new("Failed to load configuration from '$ConfigFile'.", $_.Exception),
                 'DPConfigReadFailed',

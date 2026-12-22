@@ -1,4 +1,5 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPConfigPath.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot

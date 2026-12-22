@@ -2,6 +2,7 @@ function Read-DPConfigFile {
     param(
         [Parameter(Mandatory)]
         [string]$LiteralPath,
+        [string]$LegacyPath,
         [System.Collections.Generic.List[string]]$UnknownProperties
     )
 
@@ -11,6 +12,28 @@ function Read-DPConfigFile {
         $PSDefaultParameterValues = @{ Disabled = $true }
         [byte[]]$Bytes = Get-Content -LiteralPath $LiteralPath -Raw -AsByteStream -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] {
+        # The provider can also report "not found" for blocked paths. Confirm actual absence.
+        $Candidate = $LiteralPath
+        while ($Candidate) {
+            try {
+                $Attributes = [IO.File]::GetAttributes($Candidate)
+            } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+                $Candidate = [IO.Path]::GetDirectoryName($Candidate)
+                continue
+            }
+            if ($Candidate -ceq $LiteralPath -or -not ($Attributes -band [IO.FileAttributes]::Directory)) {
+                throw
+            }
+            break
+        }
+        if ($LegacyPath -and $LegacyPath -cne $LiteralPath) {
+            try {
+                return Read-DPConfigFile -LiteralPath $LegacyPath -UnknownProperties $UnknownProperties
+            } catch {
+                $_.Exception.Data['DPConfigPath'] = $LegacyPath
+                throw
+            }
+        }
         Write-Verbose "No configuration file found at '$LiteralPath'. Returning defaults."
         return $Settings
     }
