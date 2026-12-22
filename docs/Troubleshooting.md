@@ -60,10 +60,10 @@ $names = 'Microsoft.Graph.Authentication', 'ExchangeOnlineManagement'
 'Available copies'
 Get-Module -ListAvailable -Name $names | Format-List Name, Version, Path
 'Estimated import candidates'
-Get-ModuleImportCandidate -Name $names | Format-List Name, Version, Path, ModuleBase
+Get-ModuleImportCandidate -Name $names | Format-List Name, Version, Scope, Path, ModuleBase
 ```
 
-**Stop if any name lacks a candidate with a valid module folder.** Check `$env:PSModulePath` and the installed folders. Mixing found and missing modules in the next command can search your current directory and report an unrelated DLL.
+**In 2.4.0, stop if any name lacks a candidate with a valid module folder.** Check `$env:PSModulePath` and the installed folders. Mixing found and missing modules in the next command can search your current directory and report an unrelated DLL. Pass the confirmed names together in an array to avoid duplicate or incomplete pipeline results.
 
 Once you've confirmed every candidate, compare the packaged files in the same inspection process.
 
@@ -72,7 +72,12 @@ Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
     Format-List Name, ModuleVersion, ModuleBase, DLLVersion
 ```
 
-`DLLVersion` is the file version of one packaged `Microsoft.Identity.Client.dll` (MSAL) under the candidate folder. If a module has no row, the search reported no matching file for it. Check the verbose output and folder. A command may use a private copy. These results cannot tell you which DLL a command used or whether sign-in will work.
+`ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
+
+**Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
+An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
+For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
+Use `-ErrorAction Stop` if you need to stop at the first error.
 
 For a Windows PowerShell installation outside `PSModulePath`, supply an existing root directly. For example, on Windows check the current user's Documents folder.
 
