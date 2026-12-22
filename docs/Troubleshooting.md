@@ -160,7 +160,9 @@ The default list in 2.4.0 and unreleased `main` covers only #174. It cannot rule
 Skip both commands for the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409). Preload can introduce a conflict. Reserve it for a workload that fails without preload, succeeds with it and passes the other checks for those exact versions. In a fresh `pwsh -NoProfile` process, before any service modules, import DLLPickle with `Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop`. If import succeeds, choose one option.
 
 - `Import-DPLibrary` attempts to load the bundled dependencies. Add `-ShowLoaderExceptions -Verbose` for details. Check the rows before importing service modules.
-- `Import-DPBaseProfile` calls `Import-DPLibrary` itself. By default it then imports ExchangeOnlineManagement, MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts in that order. **It can continue importing modules after a failed preload row.**
+- `Import-DPBaseProfile` calls `Import-DPLibrary` itself. By default it then imports ExchangeOnlineManagement, MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts in that order. **Version 2.4.0 can continue importing modules after a failed preload row.**
+
+**Breaking change on unreleased `main` for the next major version.** The profile stops before service imports on failed, empty or invalid preload results. Catch the terminating error and inspect the failed summary in `$_.TargetObject` for `DPBaseProfilePreloadFailed`. Setup exceptions pass through unchanged. To decide whether to accept partial results yourself, call `Import-DPLibrary` alone. Include `Runtime Provided` in success checks. It means an eligible runtime file was selected without an observed load.
 
 Check every result before connecting. On an error or any `Failed` row, stop and start a new process before retrying. Removing modules won't reset the loaded assemblies.
 

@@ -53,11 +53,17 @@ and retries to improve reliability during assembly probing.
 ### Recommended startup sequence
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 ```
 
-Run this before importing and connecting with Microsoft service modules.
+Check for missing or failed rows before importing any service module. Individual
+failures can return `Failed` even with `-ErrorAction Stop`. See the
+[recommended usage pattern](../Deep-Dive.md#recommended-usage-pattern).
 
 ### Configuration
 
@@ -78,8 +84,12 @@ Import-DPLibrary -SuppressLogo -ShowLoaderExceptions -Verbose
 
 ```powershell
 # Load DLLPickle dependencies first
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 
 # Inspect current configuration
 Get-DPConfig
@@ -95,7 +105,7 @@ replace module-specific authentication guidance from each service module owner.
 If you still encounter load issues:
 
 1. Confirm DLLPickle is loaded before service modules.
-1. Run `Import-DPLibrary -ShowLoaderExceptions -Verbose`.
+1. Retry in a fresh PowerShell process with `Import-DPLibrary -ShowLoaderExceptions -Verbose`.
 1. Update DLLPickle to the latest release.
 1. Check [recovery steps](../Troubleshooting.md) before changing exclusions.
 

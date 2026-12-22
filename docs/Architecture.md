@@ -60,6 +60,19 @@ They even run **different `Azure.Core` versions side-by-side** (Az `1.50`, Graph
 
 ## 3. The preload decision model
 
+On unreleased `main`, `Import-DPLibrary` snapshots the default load context before inspection.
+A compatible assembly there at entry is `Already Loaded`. A new one observed there during
+preload is `Imported`, including indirect loads. A private copy cannot satisfy that check.
+`Runtime Provided` records an eligible trusted platform file without an observed load.
+The runtime selection retains its major-version rule. Explicit loads must finish without
+error and produce a compatible default-context assembly. Type load errors allow five total
+attempts per selected file, even if a failed attempt registered an assembly.
+
+For the next major version, `Import-DPBaseProfile` requires a nonempty set of successful
+rows before service imports. A setup exception propagates unchanged. Failed or unusable
+results produce a failed summary followed by a terminating error. See the
+[profile migration guidance](DLLPickle/Import-DPBaseProfile.md#description).
+
 Every tracked assembly is classified into exactly one of:
 
 | Class | Meaning | What earns it |

@@ -67,7 +67,7 @@ Use `-ErrorAction Stop` if you need to stop at the first error.
 
 Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. `Test-DPLibraryConflict` checks loaded names against a list that covers only #174. An empty result can mean missing rules and cannot rule out #343.
 
-[Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. `Import-DPBaseProfile` calls `Import-DPLibrary` and can continue with module imports after a failed preload row. A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
+[Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main` it stops before service imports. See the [next major version migration guidance](DLLPickle/Import-DPBaseProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
 
 ### Development builds
 
