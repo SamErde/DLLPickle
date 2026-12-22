@@ -28,13 +28,14 @@ function Get-DPConfigPath {
         if ($AppData.Contains('\')) {
             throw 'The legacy Application Support path contains a backslash. Specify an absolute XDG_CONFIG_HOME.'
         }
-        $LegacyDir = Join-Path -Path $AppData -ChildPath 'DLLPickle'
-        $LegacyFile = Join-Path -Path $LegacyDir -ChildPath 'config.json'
+        $LegacyDir = (Join-Path -Path "FileSystem::$AppData" -ChildPath 'DLLPickle') -replace '^FileSystem::', ''
+        $LegacyFile = [IO.Path]::Combine($LegacyDir, 'config.json')
     }
-    $Directory = Join-Path -Path $Root -ChildPath 'DLLPickle'
+    # A literal :: in a Unix name can select a provider. Keep returned paths native for .NET.
+    $Directory = (Join-Path -Path "FileSystem::$Root" -ChildPath 'DLLPickle') -replace '^FileSystem::', ''
     [PSCustomObject]@{
         Directory  = $Directory
-        File       = Join-Path -Path $Directory -ChildPath 'config.json'
+        File       = [IO.Path]::Combine($Directory, 'config.json')
         LegacyFile = $LegacyFile
     }
 }

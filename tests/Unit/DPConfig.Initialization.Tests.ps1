@@ -10,7 +10,7 @@ BeforeAll {
         function Join-Path($Path, $ChildPath) {
             if ($ChildPath -eq "DLLPickle") {
                 if ($IsMacOS -and -not [IO.Path]::IsPathFullyQualified([string]$env:XDG_CONFIG_HOME) -and
-                    $Path -eq [Environment]::GetFolderPath("ApplicationData", "DoNotVerify")) {
+                    $Path -eq ("FileSystem::" + [Environment]::GetFolderPath("ApplicationData", "DoNotVerify"))) {
                     return "$PSScriptRoot/legacy"
                 }
                 return $PSScriptRoot

@@ -188,7 +188,7 @@
         }
 
         # Create the configuration directory if it doesn't exist
-        if (-not (Test-Path -LiteralPath $ConfigDir -PathType Container)) {
+        if (-not (Test-Path -LiteralPath "FileSystem::$ConfigDir" -PathType Container)) {
             Write-Verbose "Creating configuration directory at '$ConfigDir'."
             try {
                 if ($IsWindows) {

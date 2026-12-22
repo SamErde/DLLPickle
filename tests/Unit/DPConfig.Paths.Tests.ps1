@@ -24,11 +24,12 @@ Describe 'Per-user configuration paths' -Tag Unit {
         $Native = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
         # Redirect native profile paths and never let an unexpected lookup reach a real profile.
         Mock Join-Path {
-            if (($IsWindows -or $IsMacOS) -and [string]$Path -ceq $Native) { return $FixtureNativeDir }
-            if ([string]$Path -cnotin @($Override, [IO.Path]::Combine($FixtureRoot, '.config'))) {
+            $BasePath = [string]$Path -replace '^FileSystem::', ''
+            if (($IsWindows -or $IsMacOS) -and $BasePath -ceq $Native) { return $FixtureNativeDir }
+            if ($BasePath -cnotin @($Override, [IO.Path]::Combine($FixtureRoot, '.config'))) {
                 throw 'Unexpected configuration root.'
             }
-            [IO.Path]::Combine([string]$Path, $ChildPath)
+            [IO.Path]::Combine($BasePath, $ChildPath)
         } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
     }
 
@@ -161,7 +162,7 @@ Describe 'Per-user configuration paths' -Tag Unit {
             $null = [IO.Directory]::CreateDirectory($DefaultDir)
             if ($Kind -eq 'denied') {
                 [IO.File]::WriteAllText($Primary, '{}')
-                Mock Get-Content { throw [UnauthorizedAccessException]::new('Denied') } -ParameterFilter { $LiteralPath -eq $Primary }
+                Mock Get-Content { throw [UnauthorizedAccessException]::new('Denied') } -ParameterFilter { $LiteralPath -eq "FileSystem::$Primary" }
             } else {
                 [IO.File]::WriteAllText($Primary, '{invalid')
             }
@@ -170,6 +171,35 @@ Describe 'Per-user configuration paths' -Tag Unit {
             { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
             [IO.File]::ReadAllBytes($Primary) | Should -Be $Bytes
             [IO.File]::ReadAllText($LegacyFile) | Should -BeExactly $Legacy
+        }
+    }
+}
+
+if (-not $IsWindows) {
+    Describe 'Literal Unix configuration paths' -Tag Unit {
+        It 'reads and updates an XDG directory containing a double colon without provider redirection' {
+            $Previous = $env:XDG_CONFIG_HOME
+            $Override = [IO.Path]::Combine($TestDrive, 'profile::one')
+            $File = [IO.Path]::Combine($Override, 'DLLPickle', 'config.json')
+            try {
+                $env:XDG_CONFIG_HOME = $Override
+                (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeTrue
+                Set-DPConfig -ShowLogo $false -WhatIf
+                [IO.Directory]::Exists($Override) | Should -BeFalse
+                Set-DPConfig -ShowLogo $false
+                [IO.File]::Exists($File) | Should -BeTrue
+                (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+                [IO.File]::WriteAllText($File, '{"ShowLogo":false,"Future":7}')
+                Set-DPConfig -CheckForUpdates $false
+                $Saved = [IO.File]::ReadAllText($File) | ConvertFrom-Json
+                $Saved.Future | Should -Be 7
+                $Saved.ShowLogo | Should -BeFalse
+                $Saved.CheckForUpdates | Should -BeFalse
+                [IO.Directory]::GetFileSystemEntries($TestDrive) | Should -Be @($Override)
+                [IO.Directory]::GetFileSystemEntries("$Override/DLLPickle") | Should -Be @($File)
+            } finally {
+                $env:XDG_CONFIG_HOME = $Previous
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ function Write-DPConfigFile {
                 }
                 [IO.File]::Move($TempPath, $ConfigFile, $true)
             } else {
-                $Original = (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction Stop).UnixStat
+                $Original = (Get-Item -LiteralPath "FileSystem::$ConfigFile" -Force -ErrorAction Stop).UnixStat
                 if ($IsLinux) {
                     # The group mode bits can be an ACL mask. Use GNU cp without searching PATH.
                     $CopyTool = $null
@@ -100,14 +100,14 @@ function Write-DPConfigFile {
                         throw 'GNU cp could not preserve permissions. Check read access and file ownership.'
                     }
                 } else {
-                    $Staged = (Get-Item -LiteralPath $TempPath -Force -ErrorAction Stop).UnixStat
+                    $Staged = (Get-Item -LiteralPath "FileSystem::$TempPath" -Force -ErrorAction Stop).UnixStat
                     if ($null -eq $Original -or $null -eq $Staged -or $Original.UserId -ne $Staged.UserId -or
                         $Original.GroupId -ne $Staged.GroupId) {
                         throw 'Staged file owner or group differs from the original.'
                     }
                     [IO.File]::SetUnixFileMode($TempPath, $Destination.UnixFileMode)
                 }
-                $Staged = (Get-Item -LiteralPath $TempPath -Force -ErrorAction Stop).UnixStat
+                $Staged = (Get-Item -LiteralPath "FileSystem::$TempPath" -Force -ErrorAction Stop).UnixStat
                 if ($null -eq $Original -or $null -eq $Staged -or $Original.UserId -ne $Staged.UserId -or
                     $Original.GroupId -ne $Staged.GroupId -or $Original.Mode -ne $Staged.Mode) {
                     throw 'Staged file owner, group or permissions differ from the original.'

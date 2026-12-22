@@ -10,7 +10,7 @@ function Read-DPConfigFile {
     try {
         # Read the primary stream even if the caller set Get-Content defaults.
         $PSDefaultParameterValues = @{ Disabled = $true }
-        [byte[]]$Bytes = Get-Content -LiteralPath $LiteralPath -Raw -AsByteStream -ErrorAction Stop
+        [byte[]]$Bytes = Get-Content -LiteralPath "FileSystem::$LiteralPath" -Raw -AsByteStream -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] {
         # The provider can also report "not found" for blocked paths. Confirm actual absence.
         $Candidate = $LiteralPath
