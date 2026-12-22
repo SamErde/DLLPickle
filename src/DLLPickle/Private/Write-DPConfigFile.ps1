@@ -23,8 +23,8 @@ function Write-DPConfigFile {
             $Security.SetAccessRuleProtection($true, $false)
             $Security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($Identity.User, 'FullControl', 'Allow'))
             $Stream = [IO.FileSystemAclExtensions]::Create(
-                [IO.FileInfo]::new($TempPath), [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write,
-                [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $Security
+                [IO.FileInfo]::new($TempPath), [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::FullControl,
+                [IO.FileShare]::Delete, 4096, [IO.FileOptions]::None, $Security
             )
         } finally {
             $Identity.Dispose()
@@ -36,8 +36,8 @@ function Write-DPConfigFile {
         $Options.UnixCreateMode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
         $Stream = [IO.File]::Open($TempPath, $Options)
     }
+    $RestoreAccess = $false
     try {
-        $Stream.Dispose()
         if ($IsMacOS) {
             # Refuse access rules on either file, including ones inherited on creation.
             $Paths = @($TempPath)
@@ -49,16 +49,8 @@ function Write-DPConfigFile {
                 }
             }
         }
-        $WriteOptions = @{
-            LiteralPath = $TempPath
-            Value       = $JsonContent
-            Encoding    = 'utf8NoBOM'
-            Confirm     = $false
-            WhatIf      = $false
-            PassThru    = $false
-            ErrorAction = 'Stop'
-        }
-        $null = Set-Content @WriteOptions
+        Write-DPConfigContent -Stream $Stream -JsonContent $JsonContent
+        if (-not $IsWindows) { $Stream.Dispose() }
         if ($Destination.Exists) {
             if ($IsWindows) {
                 # ReplaceFile can turn inherited entries into explicit grants. Rename only an equivalent stage.
@@ -75,26 +67,16 @@ function Write-DPConfigFile {
                     $Access.AddAccessRule($Rule)
                 }
 
-                # Keep the stage exclusively open while applying and checking the destination access rules.
-                $Locked = [IO.FileSystemAclExtensions]::Create(
-                    [IO.FileInfo]::new($TempPath), [IO.FileMode]::Open, [Security.AccessControl.FileSystemRights]::FullControl,
-                    [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $null
-                )
-                try {
-                    [IO.FileSystemAclExtensions]::SetAccessControl($Locked, $Access)
-                    $Staged = [IO.FileSystemAclExtensions]::GetAccessControl($Locked)
-                    # Ignore only the automatic inheritance marker, retaining protection and per-entry inheritance.
-                    $Expected = $Original.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
-                    $Actual = $Staged.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
-                    if ($Expected -cne $Actual -or
-                        $Original.GetSecurityDescriptorSddlForm('Owner, Group') -cne $Staged.GetSecurityDescriptorSddlForm('Owner, Group')) {
-                        throw 'Staged file owner, group or access rules differ from the original.'
-                    }
-                } catch {
-                    [IO.FileSystemAclExtensions]::SetAccessControl($Locked, $Security)
-                    throw
-                } finally {
-                    $Locked.Dispose()
+                # Share deletion only so the handle remains usable for rollback if the rename fails.
+                $RestoreAccess = $true
+                [IO.FileSystemAclExtensions]::SetAccessControl($Stream, $Access)
+                $Staged = [IO.FileSystemAclExtensions]::GetAccessControl($Stream)
+                # Ignore only the automatic inheritance marker, retaining protection and per-entry inheritance.
+                $Expected = $Original.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
+                $Actual = $Staged.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
+                if ($Expected -cne $Actual -or
+                    $Original.GetSecurityDescriptorSddlForm('Owner, Group') -cne $Staged.GetSecurityDescriptorSddlForm('Owner, Group')) {
+                    throw 'Staged file owner, group or access rules differ from the original.'
                 }
                 [IO.File]::Move($TempPath, $ConfigFile, $true)
             } else {
@@ -136,7 +118,21 @@ function Write-DPConfigFile {
             [IO.File]::Move($TempPath, $ConfigFile)
         }
     } catch {
-        [IO.File]::Delete($TempPath)
+        # Keep the save failure primary even if resetting the ACL or removing the stage also fails.
+        $Failure = $_.Exception
+        if ($RestoreAccess) {
+            try { [IO.FileSystemAclExtensions]::SetAccessControl($Stream, $Security) } catch {
+                $Failure.Data['AccessRestoreError'] = $_.Exception
+            }
+        }
+        try { $Stream.Dispose() } catch {
+            $Failure.Data['CloseError'] = $_.Exception
+        }
+        try { [IO.File]::Delete($TempPath) } catch {
+            $Failure.Data['CleanupError'] = $_.Exception
+            $Failure.Data['StagingPath'] = $TempPath
+        }
         throw
     }
+    if ($IsWindows) { $Stream.Dispose() }
 }

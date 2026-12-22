@@ -9,6 +9,9 @@
     unknown JSON values. It stops if the existing file cannot be read or validated.
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
     Saves use a temporary file in the same directory and refuse to replace a symbolic link.
+    Use a trusted per-user location. Other users must not be able to change the directory or its paths.
+    On Windows the setter checks discretionary access rules only. Do not use it to replace a file
+    with managed audit rules. Explicit audit rules can be lost.
     Windows creates the temporary file with access restricted to the current user.
     Windows replacement requires matching owner, group and access rules, no named streams and
     only Normal or Archive attributes. Back up the file with its metadata before moving it aside.

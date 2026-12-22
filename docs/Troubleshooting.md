@@ -41,6 +41,9 @@ avoid mistaking fallback defaults for saved preferences.
 
 Back up `DLLPickle/config.json` under your application data folder. Repair
 the file to keep future settings, or replace it if you can discard them.
+Use a trusted per-user directory that other users cannot modify or redirect.
+If a Windows audit policy applies explicit rules to this file, ask your
+administrator to handle changes. The setter can lose those rules on replacement.
 On Windows, check for named streams, attributes other than Normal or Archive,
 or ownership and access rules that the temporary file cannot match. To start
 over, first verify that a new file will meet your security requirements and

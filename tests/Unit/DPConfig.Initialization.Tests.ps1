@@ -5,7 +5,7 @@ BeforeAll {
     Copy-Item "$Source/DLLPickle.psm1" $ModulePath
     $null = New-Item "$TestDrive/Public", "$TestDrive/Private" -ItemType Directory
     Copy-Item "$Source/Public/*-DPConfig.ps1" "$TestDrive/Public"
-    Copy-Item "$Source/Private/Get-DPDefaultConfig.ps1", "$Source/Private/Read-DPConfigFile.ps1", "$Source/Private/Write-DPConfigFile.ps1", "$Source/Private/Test-DPVersion.ps1" "$TestDrive/Private"
+    Copy-Item "$Source/Private/Get-DPDefaultConfig.ps1", "$Source/Private/Read-DPConfigFile.ps1", "$Source/Private/Write-DPConfigContent.ps1", "$Source/Private/Write-DPConfigFile.ps1", "$Source/Private/Test-DPVersion.ps1" "$TestDrive/Private"
     Set-Content "$TestDrive/Private/Offline.ps1" -Value '
         function Join-Path($Path, $ChildPath) {
             if ($ChildPath -eq "DLLPickle") { return $PSScriptRoot }

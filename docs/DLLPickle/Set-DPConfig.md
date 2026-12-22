@@ -234,6 +234,17 @@ and write failures terminate without a success object. The writer saves a
 temporary file in the same directory before replacing the original. It refuses
 to replace a symbolic link at the configuration file path. Use a regular file.
 
+Use a trusted per-user directory. The setter writes through the handle it
+used to create the temporary file, but some permission checks and the
+final rename still use paths. Keep the directory and its parent paths
+protected against changes by other users.
+
+On Windows the access check covers discretionary access rules (DACL).
+It does not read or copy the system audit list (SACL). Replacing a file
+can discard explicit audit rules. If your administrator manages audit
+rules on this file, ask them to manage changes instead of using this
+command, including `-Reset`.
+
 Windows creates the temporary file with an access list restricted to the
 current user. Before renaming it over an existing file, the setter verifies
 that the owner, group and access rules match, including which rules are

@@ -1,6 +1,7 @@
 ﻿BeforeAll {
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigContent.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigFile.ps1"
     $Source = Join-Path $PSScriptRoot '../../src/DLLPickle'
     . "$Source/Public/Get-DPConfig.ps1"
@@ -167,7 +168,7 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
 
     It 'terminates on <Command> failure without returning a saved object' -ForEach @(
         @{ Command = 'New-Item'; ErrorId = 'DPConfigDirectoryCreateFailed,Set-DPConfig' }
-        @{ Command = 'Set-Content'; ErrorId = 'DPConfigWriteFailed,Set-DPConfig' }
+        @{ Command = 'Write-DPConfigContent'; ErrorId = 'DPConfigWriteFailed,Set-DPConfig' }
     ) {
         Mock $Command { throw 'Access denied' }
         $Output = [Collections.Generic.List[object]]::new()
@@ -211,12 +212,39 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         ([IO.File]::ReadAllText($File) | ConvertFrom-Json).Future.value | Should -Be 5
     }
 
+    It 'writes through the reserved file without reopening it with Set-Content' {
+        Mock Set-Content { throw 'Stage reopened by path' }
+        Set-DPConfig -ShowLogo $false
+        (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+    }
+
+    It 'retains the primary write error if staging cleanup also fails' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
+        Mock Write-DPConfigContent {
+            $Stream.Dispose()
+            # A Windows handle may not expose a filename. Use only the isolated TestDrive sibling.
+            $Siblings = @([IO.Directory]::GetFiles($Directory) | Where-Object { $_ -ne $File })
+            $Siblings | Should -HaveCount 1
+            [IO.Path]::GetDirectoryName($Siblings[0]) | Should -Be $Directory
+            [IO.File]::Delete($Siblings[0])
+            $null = [IO.Directory]::CreateDirectory($Siblings[0])
+            throw 'Primary write failure'
+        }
+        $Failure = { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig' -PassThru
+        $Failure.Exception.InnerException.Message | Should -BeExactly 'Primary write failure'
+        $Failure.Exception.InnerException.Data['CleanupError'] | Should -Not -BeNullOrEmpty
+        [IO.File]::ReadAllText($File) | Should -BeExactly '{"ShowLogo":true}'
+    }
+
     It 'keeps the original bytes and leaves no staging file after a partial write fails' {
         $null = New-Item -Path $Directory -ItemType Directory
         $Original = [Text.Encoding]::UTF8.GetBytes('{"Future":{"status":true}}')
         [IO.File]::WriteAllBytes($File, $Original)
-        Mock Set-Content {
-            [IO.File]::WriteAllText($LiteralPath, 'partial')
+        Mock Write-DPConfigContent {
+            $Prefix = [Text.Encoding]::UTF8.GetBytes('partial')
+            $Stream.Write($Prefix, 0, $Prefix.Length)
+            $Stream.Flush()
             throw 'Disk full'
         }
         { Set-DPConfig -ShowLogo $false -PassThru } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
@@ -263,9 +291,9 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
                 & /bin/chmod +a "user:${UserName} allow read,file_inherit" $Directory
             }
             $LASTEXITCODE | Should -Be 0
-            Mock Set-Content { throw 'Attempted to write preferences before checking ACLs' }
+            Mock Write-DPConfigContent { throw 'Attempted to write preferences before checking ACLs' }
             { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
-            Should -Invoke Set-Content -Times 0 -Exactly -Scope It
+            Should -Invoke Write-DPConfigContent -Times 0 -Exactly -Scope It
             [IO.File]::ReadAllText($File) | Should -BeExactly '{"ShowLogo":true}'
             [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
         }
@@ -277,9 +305,11 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
             [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
             $Original = Get-Acl -LiteralPath $File
             $Observed = @{}
-            Mock Set-Content {
-                $Observed.Security = Get-Acl -LiteralPath $LiteralPath
-                [IO.File]::WriteAllText($LiteralPath, $Value)
+            Mock Write-DPConfigContent {
+                $Observed.Security = [IO.FileSystemAclExtensions]::GetAccessControl($Stream)
+                $Bytes = [Text.Encoding]::UTF8.GetBytes($JsonContent)
+                $Stream.Write($Bytes, 0, $Bytes.Length)
+                $Stream.Flush()
             }
             Set-DPConfig -ShowLogo $false
             $Observed.Security.AreAccessRulesProtected | Should -BeTrue
@@ -313,6 +343,7 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
             Set-DPConfig -Reset
             $Original = [IO.File]::ReadAllBytes($File)
             $Output = [Collections.Generic.List[object]]::new()
+            $SecurityBefore = (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Owner, Group, Access')
             $Lock = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
             try {
                 {
@@ -322,6 +353,7 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
                 $Lock.Dispose()
             }
             $Output.Count | Should -Be 0
+            (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Owner, Group, Access') | Should -BeExactly $SecurityBefore
             [IO.File]::ReadAllBytes($File) | Should -Be $Original
             [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
         }
