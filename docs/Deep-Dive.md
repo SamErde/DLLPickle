@@ -171,14 +171,22 @@ private `AssemblyLoadContext` can resolve a consistent copy.
 
 ## Recommended Usage Pattern
 
-Run DLLPickle early in the session, before connecting to service modules:
+Use preload only for a workload you have tested. Start a fresh process and choose one
+of the following approaches. For [#343](Troubleshooting.md), skip both.
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 ```
 
-For the supported base profile, prefer:
+For ordered service imports on unreleased `main`, use the profile instead. It terminates
+before importing services when preload fails or returns no usable rows. Gallery 2.4.0
+can continue after failed rows. See [profile error handling](DLLPickle/Import-DPBaseProfile.md#description).
+Retry in a fresh process because loaded assemblies and native search path changes can remain.
 
 ```powershell
 Import-Module DLLPickle

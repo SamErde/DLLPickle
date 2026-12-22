@@ -208,6 +208,32 @@
             </TableControl>
         </View>
         <View>
+            <Name>DLLPickle.ImportDPBaseProfileResult</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.ImportDPBaseProfileResult</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Width>18</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>32</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>14</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>10</Width></TableColumnHeader>
+                    <TableColumnHeader />
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>Kind</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Name</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Version</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Status</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Error</PropertyName></TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.ImportDPLibraryResult</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.ImportDPLibraryResult</TypeName>
