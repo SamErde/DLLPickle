@@ -219,6 +219,15 @@ Describe 'Module discovery' {
         $Problems[0].ToString() | Should -Match 'DPLinked'
     }
 
+    It 'rejects a linked version that exposes a differently cased installation' {
+        $Local = Initialize-TestInstallation $First dpversionlink
+        $OtherRoot = if (Test-Path -LiteralPath "$First/DPVersionLink") { $Second } else { $First }
+        $Higher = Initialize-TestInstallation $OtherRoot DPVersionLink '2.0.0'
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $null = New-Item "$First/dpversionlink/2.0.0" -ItemType $LinkType -Target $Higher
+        (Get-ModuleImportCandidate dpversionlink -ErrorAction Stop).ModuleBase | Should -BeExactly $Local
+    }
+
     It 'rejects paths, wildcards and blank names without dropping valid peers' {
         $Names = '../second/DPAlpha', '..', '.', "$First/DPAlpha", 'DP*', ' ', '', 'DPAlpha'
         $Rows = @(Get-ModulesWithVersionSortedIdentityClient -Name $Names -ErrorAction SilentlyContinue -ErrorVariable Problems)

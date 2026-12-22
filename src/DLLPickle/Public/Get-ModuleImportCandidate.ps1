@@ -71,12 +71,21 @@ function Get-ModuleImportCandidate {
                 if (!$Folder.Exists -or $Folder.LinkTarget) { continue }
 
                 # Get-Module can return copies from every root, including duplicate versions.
-                $Available ??= @(Get-Module -Name ([WildcardPattern]::Escape($ModuleName)) -ListAvailable)
+                # Before PowerShell 7.6, WildcardPattern.Escape leaves backticks unescaped.
+                $Available ??= @(Get-Module -Name ($ModuleName.Replace('`', '``')) -ListAvailable)
                 $Candidate = $Available |
                     Where-Object {
                         if ($_.Name -ne $ModuleName -or ![IO.Path]::IsPathFullyQualified($_.ModuleBase)) { return $false }
-                        $Relative = [IO.Path]::GetRelativePath($Folder.FullName, $_.ModuleBase)
+                        $DiscoveredFolder = [IO.Path]::Combine($Root.Path, $_.Name)
+                        $Relative = [IO.Path]::GetRelativePath($DiscoveredFolder, $_.ModuleBase)
                         if ($Relative -ne '.' -and $Relative -ne $_.Version.ToString()) { return $false }
+                        # A volume may alias different case or Unicode spellings. Require the discovered
+                        # module file to exist through the requested spelling before accepting an alias.
+                        if (!$ModuleName.Equals($_.Name, [StringComparison]::Ordinal)) {
+                            $AliasPath = [IO.Path]::Join($Folder.FullName, $Relative, [IO.Path]::GetFileName($_.Path))
+                            $AliasFile = [IO.FileInfo]::new($AliasPath)
+                            if ($AliasFile.Directory.LinkTarget -or !$AliasFile.Exists -or $AliasFile.LinkTarget) { return $false }
+                        }
                         $Base = [IO.DirectoryInfo]::new($_.ModuleBase)
                         $Installation = if ($Relative -eq '.') { $Base } else { $Base.Parent }
                         # GetRelativePath folds case on Windows and macOS, even on case-sensitive volumes.
