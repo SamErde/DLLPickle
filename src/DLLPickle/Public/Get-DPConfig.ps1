@@ -35,7 +35,7 @@
         try {
             $Paths = Get-DPConfigPath
             $ConfigFile = $Paths.File
-            return [PSCustomObject](Read-DPConfigFile -LiteralPath $ConfigFile -LegacyPath $Paths.LegacyFile)
+            return [PSCustomObject](Read-DPConfigFile -LiteralPath $ConfigFile -CheckLegacy:$Paths.CheckLegacy)
         } catch {
             $ConfigFile = $_.Exception.Data['DPConfigPath'] ?? $ConfigFile
             $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(

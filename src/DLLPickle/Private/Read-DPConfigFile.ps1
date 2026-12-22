@@ -2,7 +2,7 @@ function Read-DPConfigFile {
     param(
         [Parameter(Mandatory)]
         [string]$LiteralPath,
-        [string]$LegacyPath,
+        [switch]$CheckLegacy,
         [System.Collections.Generic.List[string]]$UnknownProperties
     )
 
@@ -26,7 +26,10 @@ function Read-DPConfigFile {
             }
             break
         }
-        if ($LegacyPath -and $LegacyPath -cne $LiteralPath) {
+        # Resolve Application Support only when the default macOS XDG file is genuinely absent.
+        if ($CheckLegacy) {
+            $LegacyPath = (Get-DPConfigPath -LegacyMacOS).File
+            if ($LegacyPath -ceq $LiteralPath) { return $Settings }
             try {
                 return Read-DPConfigFile -LiteralPath $LegacyPath -UnknownProperties $UnknownProperties
             } catch {

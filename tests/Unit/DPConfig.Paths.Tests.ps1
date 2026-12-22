@@ -120,7 +120,10 @@ Describe 'Per-user configuration paths' -Tag Unit {
             $Primary = Join-Path $DefaultDir 'config.json'
             if (-not $IsMacOS) {
                 # Exercise the same migration through both public commands on non-Apple hosts.
-                Mock Get-DPConfigPath { [PSCustomObject]@{ Directory = $DefaultDir; File = $Primary; LegacyFile = $LegacyFile } }
+                Mock Get-DPConfigPath {
+                    if ($LegacyMacOS) { return [PSCustomObject]@{ File = $LegacyFile } }
+                    [PSCustomObject]@{ Directory = $DefaultDir; File = $Primary; CheckLegacy = $true }
+                }
             }
             $null = [IO.Directory]::CreateDirectory($FixtureNativeDir)
             $Legacy = '{"CheckForUpdates":false,"SkipLibraries":["Legacy.dll"],"Future":{"v":5}}'
@@ -199,6 +202,70 @@ if (-not $IsWindows) {
                 [IO.Directory]::GetFileSystemEntries("$Override/DLLPickle") | Should -Be @($File)
             } finally {
                 $env:XDG_CONFIG_HOME = $Previous
+            }
+        }
+    }
+}
+
+if ($IsWindows -or $IsMacOS) {
+    Describe 'Native configuration roots' -Tag Unit {
+        BeforeEach {
+            $script:PreviousXdg = $env:XDG_CONFIG_HOME
+            $script:PreviousHome = $env:HOME
+            $env:XDG_CONFIG_HOME = $null
+            $env:HOME = $TestDrive
+        }
+
+        AfterEach {
+            $env:XDG_CONFIG_HOME = $script:PreviousXdg
+            $env:HOME = $script:PreviousHome
+        }
+
+        It 'refuses an <Kind> ApplicationData root before using it' -ForEach @(
+            @{ Kind = 'empty'; InvalidRoot = '' }
+            @{ Kind = 'unqualified'; InvalidRoot = 'relative' }
+        ) {
+            $AllowedRoot = "FileSystem::$TestDrive/.config"
+            Mock Get-DPApplicationData { $InvalidRoot }
+            Mock Join-Path { throw 'Unexpected profile access.' } -ParameterFilter {
+                $ChildPath -eq 'DLLPickle' -and ($IsWindows -or $Path -cne $AllowedRoot)
+            }
+            (Get-DPConfig -ErrorAction SilentlyContinue -ErrorVariable Failure).ShowLogo | Should -BeTrue
+            $Failure[-1].FullyQualifiedErrorId | Should -Be 'DPConfigReadFailed,Get-DPConfig'
+            $Stopped = { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig' -PassThru
+            $Stopped.Exception.InnerException.Message | Should -Match 'absolute ApplicationData'
+            if ($IsWindows) {
+                { Set-DPConfig -Reset -PassThru } | Should -Throw -ExpectedMessage '*absolute ApplicationData*'
+                { Set-DPConfig -ShowLogo $false } | Should -Throw -ExpectedMessage '*absolute ApplicationData*'
+            } else {
+                $Edit = { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig' -PassThru
+                $Edit.Exception.InnerException.Message | Should -Match 'absolute ApplicationData'
+            }
+            Should -Invoke Join-Path -Times 0 -Exactly -ParameterFilter {
+                $ChildPath -eq 'DLLPickle' -and ($IsWindows -or $Path -cne $AllowedRoot)
+            }
+            [IO.Directory]::Exists("$TestDrive/.config") | Should -BeFalse
+        }
+
+        if ($IsMacOS) {
+            It 'previews, resets and edits the default XDG file without consulting Application Support' {
+                Mock Get-DPApplicationData { throw 'Unexpected native lookup.' }
+                Set-DPConfig -ShowLogo $false -WhatIf
+                [IO.Directory]::Exists("$TestDrive/.config") | Should -BeFalse
+                Set-DPConfig -Reset -ShowLogo $false
+                Set-DPConfig -CheckForUpdates $false
+                (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+                [IO.File]::Exists("$TestDrive/.config/DLLPickle/config.json") | Should -BeTrue
+                Should -Invoke Get-DPApplicationData -Times 0 -Exactly
+            }
+
+            It 'uses explicit XDG preferences without consulting Application Support' {
+                Mock Get-DPApplicationData { throw 'Unexpected native lookup.' }
+                $env:XDG_CONFIG_HOME = $TestDrive
+                Set-DPConfig -ShowLogo $false
+                (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+                [IO.File]::Exists("$TestDrive/DLLPickle/config.json") | Should -BeTrue
+                Should -Invoke Get-DPApplicationData -Times 0 -Exactly
             }
         }
     }

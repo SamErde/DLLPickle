@@ -1,11 +1,19 @@
+function Get-DPApplicationData {
+    [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
+}
+
 function Get-DPConfigPath {
+    param([switch]$LegacyMacOS)
+
     # Build literal paths without resolving them or creating any directories.
     $PSDefaultParameterValues = @{ Disabled = $true }
     $ErrorActionPreference = 'Stop'
-    $LegacyFile = $null
     $HasOverride = [IO.Path]::IsPathFullyQualified([string]$env:XDG_CONFIG_HOME)
-    if ($IsWindows) {
-        $Root = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
+    if ($IsWindows -or $LegacyMacOS) {
+        $Root = Get-DPApplicationData
+        if (-not [IO.Path]::IsPathFullyQualified([string]$Root)) {
+            throw 'Cannot determine an absolute ApplicationData directory for configuration.'
+        }
     } elseif ($HasOverride) {
         $Root = $env:XDG_CONFIG_HOME
     } else {
@@ -23,19 +31,11 @@ function Get-DPConfigPath {
     if (-not $IsWindows -and $Root.Contains('\')) {
         throw 'The Unix configuration directory cannot contain a backslash. Use an absolute XDG_CONFIG_HOME without backslashes.'
     }
-    if ($IsMacOS -and -not $HasOverride) {
-        $AppData = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
-        if ($AppData.Contains('\')) {
-            throw 'The legacy Application Support path contains a backslash. Specify an absolute XDG_CONFIG_HOME.'
-        }
-        $LegacyDir = (Join-Path -Path "FileSystem::$AppData" -ChildPath 'DLLPickle') -replace '^FileSystem::', ''
-        $LegacyFile = [IO.Path]::Combine($LegacyDir, 'config.json')
-    }
     # A literal :: in a Unix name can select a provider. Keep returned paths native for .NET.
     $Directory = (Join-Path -Path "FileSystem::$Root" -ChildPath 'DLLPickle') -replace '^FileSystem::', ''
     [PSCustomObject]@{
-        Directory  = $Directory
-        File       = [IO.Path]::Combine($Directory, 'config.json')
-        LegacyFile = $LegacyFile
+        Directory   = $Directory
+        File        = [IO.Path]::Combine($Directory, 'config.json')
+        CheckLegacy = $IsMacOS -and -not $HasOverride -and -not $LegacyMacOS
     }
 }

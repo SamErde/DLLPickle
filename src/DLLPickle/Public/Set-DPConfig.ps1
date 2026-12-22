@@ -160,7 +160,7 @@
             $CurrentSettings = Get-DPDefaultConfig
         } else {
             try {
-                $CurrentSettings = Read-DPConfigFile -LiteralPath $ConfigFile -LegacyPath $Paths.LegacyFile -UnknownProperties $UnknownProperties
+                $CurrentSettings = Read-DPConfigFile -LiteralPath $ConfigFile -CheckLegacy:$Paths.CheckLegacy -UnknownProperties $UnknownProperties
             } catch {
                 $ConfigFile = $_.Exception.Data['DPConfigPath'] ?? $ConfigFile
                 $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
