@@ -234,11 +234,24 @@ and write failures terminate without a success object. The writer saves a
 temporary file in the same directory before replacing the original. It refuses
 to replace a symbolic link at the configuration file path. Use a regular file.
 
-On Linux, replacing an existing file requires GNU coreutils at `/usr/bin/cp`.
+Windows creates the temporary file with an access list restricted to the
+current user. Replacement retains the existing file's access rules.
+
+On macOS the setter checks both files with `/bin/ls -le` before writing.
+It stops if the listing shows extended access rules, including inherited
+rules on the temporary file, or if it cannot verify the listing. Replacement
+also requires matching owner, group and mode.
+
+On Linux, replacing an existing file requires GNU `cp` at `/usr/bin/cp` or
+`/bin/cp`. The setter checks those system paths in order and skips other
+implementations. It does not search `PATH`. Even with `-Reset`, the utility
+can require read access to the original. Restore read access or move the
+original to a secure backup location before retrying.
 The setter asks [GNU cp](https://www.gnu.org/s/coreutils/manual/coreutils.pdf#page=122)
 to copy permissions and ownership to the temporary file. It checks the exit
 status, owner, group and mode before replacing the original. Failure stops
-the update. Extended ACL preservation depends on the utility and filesystem.
+the update. Preserving extended access rules requires an ACL-enabled build
+of GNU `cp` and a filesystem that supports ACLs.
 The setter does not independently compare individual ACL entries.
 
 In 2.4.0 a partial edit with `-WhatIf -PassThru` can return unsaved values.

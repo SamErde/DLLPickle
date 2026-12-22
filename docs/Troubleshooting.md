@@ -41,6 +41,11 @@ avoid mistaking fallback defaults for saved preferences.
 
 Back up `DLLPickle/config.json` under your application data folder. Repair
 the file to keep future settings, or replace it if you can discard them.
+On Linux, replacing a file requires GNU `cp` at `/usr/bin/cp` or `/bin/cp`.
+If the file is unreadable, restore read access or move it to a secure backup
+location before retrying `-Reset`. On macOS, check for extended access rules
+on the file or inherited from the directory. The setter refuses to discard them.
+
 For example, preview a reset, then save it with both flags disabled.
 
 ```powershell

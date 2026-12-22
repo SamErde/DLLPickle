@@ -9,7 +9,12 @@
     unknown JSON values. It stops if the existing file cannot be read or validated.
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
     Saves use a temporary file in the same directory and refuse to replace a symbolic link.
-    Linux replacements require GNU cp at /usr/bin/cp to preserve permissions and ownership.
+    Windows creates the temporary file with access restricted to the current user.
+    Linux replacements require GNU cp at /usr/bin/cp or /bin/cp to preserve permissions and ownership.
+    Preserving extended Linux access rules requires ACL-enabled GNU cp and filesystem support.
+    The setter does not independently verify individual Linux ACL entries.
+    On macOS the setter stops if it detects extended access rules on either file or cannot
+    retain the owner, group and mode during replacement.
 
     Use -WhatIf to preview the operation. Previewing or declining confirmation saves nothing
     and returns no configuration. A successful write is silent unless you request output.
@@ -30,7 +35,8 @@
     .PARAMETER Reset
     Start with factory defaults, then apply any bound preferences. This replaces the entire file,
     including unknown settings. For a full reset, omit preference arguments and check that
-    $PSDefaultParameterValues does not supply them.
+    $PSDefaultParameterValues does not supply them. On Linux, replacing an unreadable file may fail.
+    First restore read access or move the old file to a secure backup location before retrying.
 
     .PARAMETER PassThru
     Returns one configuration object after a successful write.
@@ -200,57 +206,7 @@
             if ($UnknownProperties.Count) {
                 $JsonContent = $JsonContent.Insert($JsonContent.Length - 1, ',' + ($UnknownProperties -join ','))
             }
-            # Reserve a private sibling so a failed or partial write leaves the original intact.
-            $Destination = [IO.FileInfo]::new($ConfigFile)
-            if ($null -ne $Destination.LinkTarget) {
-                throw 'Cannot replace a configuration file that is a symbolic link.'
-            }
-            $TempPath = [IO.Path]::Combine($ConfigDir, [IO.Path]::GetRandomFileName())
-            $Options = [IO.FileStreamOptions]::new()
-            $Options.Mode = [IO.FileMode]::CreateNew
-            $Options.Access = [IO.FileAccess]::Write
-            if (-not $IsWindows) {
-                $Options.UnixCreateMode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
-            }
-            $Stream = [IO.File]::Open($TempPath, $Options)
-            try {
-                $Stream.Dispose()
-                $WriteOptions = @{
-                    LiteralPath = $TempPath
-                    Value       = $JsonContent
-                    Encoding    = 'utf8NoBOM'
-                    Confirm     = $false
-                    WhatIf      = $false
-                    PassThru    = $false
-                    ErrorAction = 'Stop'
-                }
-                # Do not let an inherited stream default redirect the staged JSON.
-                $PSDefaultParameterValues = @{ Disabled = $true }
-                $null = Set-Content @WriteOptions
-                if ($Destination.Exists) {
-                    if ($IsLinux) {
-                        # Preserve access ACLs as well as the mode, whose group bits can be an ACL mask.
-                        $Original = (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction Stop).UnixStat
-                        $null = & '/usr/bin/cp' '--attributes-only' '--preserve=mode,ownership' '--' $ConfigFile $TempPath 2>&1
-                        if (-not $? -or $LASTEXITCODE -ne 0) {
-                            throw 'Could not preserve permissions with /usr/bin/cp. Check GNU coreutils and file ownership.'
-                        }
-                        $Staged = (Get-Item -LiteralPath $TempPath -Force -ErrorAction Stop).UnixStat
-                        if ($null -eq $Original -or $null -eq $Staged -or $Original.UserId -ne $Staged.UserId -or
-                            $Original.GroupId -ne $Staged.GroupId -or $Original.Mode -ne $Staged.Mode) {
-                            throw 'Staged file owner, group or permissions differ from the original.'
-                        }
-                    } elseif (-not $IsWindows) {
-                        [IO.File]::SetUnixFileMode($TempPath, $Destination.UnixFileMode)
-                    }
-                    [IO.File]::Replace($TempPath, $ConfigFile, [NullString]::Value)
-                } else {
-                    [IO.File]::Move($TempPath, $ConfigFile)
-                }
-            } catch {
-                [IO.File]::Delete($TempPath)
-                throw
-            }
+            Write-DPConfigFile -ConfigFile $ConfigFile -JsonContent $JsonContent
             Write-Verbose "Configuration saved to '$ConfigFile'."
         } catch {
             $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(

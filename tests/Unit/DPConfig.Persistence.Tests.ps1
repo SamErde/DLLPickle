@@ -1,6 +1,7 @@
 ﻿BeforeAll {
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigFile.ps1"
     $Source = Join-Path $PSScriptRoot '../../src/DLLPickle'
     . "$Source/Public/Get-DPConfig.ps1"
     . "$Source/Public/Set-DPConfig.ps1"
@@ -235,7 +236,48 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
     }
 
+    if ($IsMacOS) {
+        It 'leaves the original and stage untouched when <Where> has access rules' -ForEach @(
+            @{ Where = 'the original' }
+            @{ Where = 'the directory' }
+        ) {
+            $null = New-Item -Path $Directory -ItemType Directory
+            [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
+            $UserName = [Environment]::UserName
+            if ($Where -eq 'the original') {
+                & /bin/chmod +a "user:${UserName} allow read" $File
+            } else {
+                & /bin/chmod +a "user:${UserName} allow read,file_inherit" $Directory
+            }
+            $LASTEXITCODE | Should -Be 0
+            Mock Set-Content { throw 'Attempted to write preferences before checking ACLs' }
+            { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+            Should -Invoke Set-Content -Times 0 -Exactly -Scope It
+            [IO.File]::ReadAllText($File) | Should -BeExactly '{"ShowLogo":true}'
+            [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+        }
+    }
+
     if ($IsWindows) {
+        It 'creates the staged file with a protected current-user DACL before writing preferences' {
+            $null = New-Item -Path $Directory -ItemType Directory
+            [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
+            $Original = (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Access')
+            $Observed = @{}
+            Mock Set-Content {
+                $Observed.Security = Get-Acl -LiteralPath $LiteralPath
+                [IO.File]::WriteAllText($LiteralPath, $Value)
+            }
+            Set-DPConfig -ShowLogo $false
+            $Observed.Security.AreAccessRulesProtected | Should -BeTrue
+            $Rules = @($Observed.Security.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+            $Rules.Count | Should -Be 1
+            $Rules[0].AccessControlType | Should -Be 'Allow'
+            $Rules[0].IdentityReference.Value | Should -Be ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+            (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Access') | Should -BeExactly $Original
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+
         It 'rejects invalid primary data even if the default alternate stream is valid' {
             $null = New-Item -Path $Directory -ItemType Directory
             [IO.File]::WriteAllText($File, '{invalid')

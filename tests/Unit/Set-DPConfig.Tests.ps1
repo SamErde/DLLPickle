@@ -1,6 +1,7 @@
 ﻿BeforeAll {
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Set-DPConfig.ps1')))
 }
@@ -129,6 +130,11 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
     }
 
     Context 'Help metadata' {
+        It 'explains how to recover when Linux cannot read the saved file' {
+            $ResetHelp = Get-Help Set-DPConfig -Parameter Reset
+            $ResetHelp.Description.Text -join ' ' | Should -Match 'restore read access'
+        }
+
         It 'Includes comment-based help sections' {
             $Help = Get-Help -Name Set-DPConfig -Full
 
