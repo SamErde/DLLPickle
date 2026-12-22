@@ -94,6 +94,9 @@ HelpMessage: ''
 On unreleased main, `CurrentUser` and `AllUsers` restrict selection to known
 per-user and shared module roots respectively. The default `Any` also searches
 custom roots classified as `Unknown`. Check `ModuleBase` to identify the installation.
+Directory names in a search root must match the known path's case, even on
+case-insensitive volumes. A case difference makes the scope `Unknown`.
+Windows drive-letter case is ignored.
 
 ```yaml
 Type: System.String

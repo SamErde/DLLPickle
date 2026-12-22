@@ -38,11 +38,21 @@ function Get-DPModulePathScope {
             '/usr/local/share/powershell/Modules'
         }
     )
+    # GetRelativePath folds case even on case-sensitive macOS and Windows volumes.
+    $Normalize = {
+        param([string]$Directory)
+        $Full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Directory))
+        if ($IsWindows -and $Full[1] -eq ':') {
+            $Full = $Full.Substring(0, 1).ToUpperInvariant() + $Full.Substring(1)
+        }
+        $Full
+    }
+    $Location = & $Normalize $Path
     foreach ($Root in $CurrentUser) {
-        if ([IO.Path]::GetRelativePath($Root, $Path) -eq '.') { return 'CurrentUser' }
+        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'CurrentUser' }
     }
     foreach ($Root in $AllUsers) {
-        if ([IO.Path]::GetRelativePath($Root, $Path) -eq '.') { return 'AllUsers' }
+        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'AllUsers' }
     }
     return 'Unknown'
 }

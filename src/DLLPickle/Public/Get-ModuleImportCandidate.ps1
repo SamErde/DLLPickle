@@ -13,6 +13,7 @@ function Get-ModuleImportCandidate {
 
         .PARAMETER Scope
         Limit selection to known CurrentUser or AllUsers roots. Any (default) also includes Unknown roots.
+        Directory case must match the known root exactly. Windows drive-letter case is ignored.
 
         .OUTPUTS
         A full [System.Management.Automation.PSModuleInfo] object with a Scope and custom type name (DLLPickle.ModuleImportCandidate) added.
@@ -47,11 +48,14 @@ function Get-ModuleImportCandidate {
         $Requested = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $Emitted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 
+        # Get-Module deduplicates search roots without regard to case, even on Linux.
+        $SeenRoots = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $ModulePaths = foreach ($Path in $env:PSModulePath -split [IO.Path]::PathSeparator) {
             if (![IO.Path]::IsPathFullyQualified($Path)) { continue }
+            $Shadowed = !$SeenRoots.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path)))
             $PathScope = Get-DPModulePathScope -Path $Path
             if ($Scope -eq 'Any' -or $Scope -eq $PathScope) {
-                [pscustomobject]@{ Path = $Path; Scope = $PathScope }
+                [pscustomobject]@{ Path = $Path; Scope = $PathScope; Shadowed = $Shadowed }
             }
         }
     } # end begin
@@ -70,10 +74,22 @@ function Get-ModuleImportCandidate {
                 $Folder = [IO.DirectoryInfo]::new([IO.Path]::Combine($Root.Path, $ModuleName))
                 if (!$Folder.Exists -or $Folder.LinkTarget) { continue }
 
-                # Get-Module can return copies from every root, including duplicate versions.
-                # Before PowerShell 7.6, WildcardPattern.Escape leaves backticks unescaped.
-                $Available ??= @(Get-Module -Name ($ModuleName.Replace('`', '``')) -ListAvailable)
-                $Candidate = $Available |
+                if ($Root.Shadowed) {
+                    # An absolute lookup echoes the caller's casing. Use the stored spelling
+                    # so that repeated aliases still identify the same installation.
+                    $Lookup = $Folder.FullName
+                    foreach ($Entry in $Folder.Parent.EnumerateDirectories($ModuleName, [IO.SearchOption]::TopDirectoryOnly)) {
+                        $Lookup = $Entry.FullName
+                        if ($Entry.Name.Equals($ModuleName, [StringComparison]::Ordinal)) { break }
+                    }
+                    $Lookup = $Lookup -replace '([`*?\[\]])', '`$1'
+                    $AtRoot = @(Get-Module -Name $Lookup -ListAvailable -ErrorAction Ignore)
+                } else {
+                    # Before PowerShell 7.6, WildcardPattern.Escape leaves backticks unescaped.
+                    $Available ??= @(Get-Module -Name ($ModuleName.Replace('`', '``')) -ListAvailable)
+                    $AtRoot = $Available
+                }
+                $Candidate = $AtRoot |
                     Where-Object {
                         if ($_.Name -ne $ModuleName -or ![IO.Path]::IsPathFullyQualified($_.ModuleBase)) { return $false }
                         $DiscoveredFolder = [IO.Path]::Combine($Root.Path, $_.Name)
@@ -85,6 +101,11 @@ function Get-ModuleImportCandidate {
                             $AliasPath = [IO.Path]::Join($Folder.FullName, $Relative, [IO.Path]::GetFileName($_.Path))
                             $AliasFile = [IO.FileInfo]::new($AliasPath)
                             if ($AliasFile.Directory.LinkTarget -or !$AliasFile.Exists -or $AliasFile.LinkTarget) { return $false }
+                            # A second directory can contain a copy of the same manifest. If the requested
+                            # spelling exists as its own directory entry, the other spelling is not an alias.
+                            foreach ($Entry in $Folder.Parent.EnumerateDirectories($ModuleName, [IO.SearchOption]::TopDirectoryOnly)) {
+                                if ($Entry.Name.Equals($ModuleName, [StringComparison]::Ordinal)) { return $false }
+                            }
                         }
                         $Base = [IO.DirectoryInfo]::new($_.ModuleBase)
                         $Installation = if ($Relative -eq '.') { $Base } else { $Base.Parent }

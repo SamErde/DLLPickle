@@ -187,6 +187,47 @@ Describe 'Module discovery' {
         }
     }
 
+    It 'excludes a case-only lookalike from scoped discovery and still finds the known root' {
+        $OriginalData = $env:XDG_DATA_HOME
+        $OriginalProgramFiles = $env:ProgramFiles
+        try {
+            if ($IsWindows) {
+                $env:ProgramFiles = Join-Path $TestDrive caseShared
+                $Parent = Join-Path $env:ProgramFiles PowerShell
+                $Scope = 'AllUsers'
+            } else {
+                $env:XDG_DATA_HOME = Join-Path $TestDrive caseUser
+                $Parent = Join-Path $env:XDG_DATA_HOME powershell
+                $Scope = 'CurrentUser'
+            }
+            $Other = Join-Path $Parent modules
+            $Known = Join-Path $Parent Modules
+            $null = Initialize-TestInstallation $Other DPScopeCase '2.0.0'
+            $env:PSModulePath = $Other
+            (Get-ModuleImportCandidate DPScopeCase -ErrorAction Stop).Scope | Should -BeExactly 'Unknown'
+            { Get-ModuleImportCandidate DPScopeCase -Scope $Scope -ErrorAction Stop } | Should -Throw '*No usable installation*'
+
+            $Distinct = !(Test-Path -LiteralPath $Known)
+            $Expected = if ($Distinct) {
+                Initialize-TestInstallation $Known DPScopeCase
+            } else {
+                Join-Path $Known DPScopeCase/2.0.0
+            }
+            $env:PSModulePath = $Other, $Known -join [IO.Path]::PathSeparator
+            $Scoped = Get-ModuleImportCandidate DPScopeCase -Scope $Scope -ErrorAction Stop
+            $Scoped.Scope | Should -BeExactly $Scope
+            $Scoped.ModuleBase | Should -BeExactly $Expected
+            if (!$Distinct) {
+                $Aliases = @(Get-ModuleImportCandidate dpscopecase, DPScopeCase -Scope $Scope -ErrorAction Stop)
+                $Aliases.Count | Should -Be 1
+                $Aliases[0].ModuleBase | Should -BeExactly $Expected
+            }
+        } finally {
+            $env:ProgramFiles = $OriginalProgramFiles
+            $env:XDG_DATA_HOME = $OriginalData
+        }
+    }
+
     It 'recurses only at the literal validated base and never for missing names' {
         Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
             if ($Path -or @($LiteralPath).Count -ne 1 -or $LiteralPath[0] -cne $Alpha -or $FollowSymlink) {
@@ -327,6 +368,22 @@ Describe 'Module discovery' {
         $Reverse = @(Get-ModulesWithVersionSortedIdentityClient dpcase, DPCase -ErrorAction Stop)
         $Forward.Count | Should -Be (1 + [int]$Distinct)
         $Forward.Name | Should -BeExactly $Reverse.Name
+    }
+
+    It 'distinguishes a separate installation from an alias even with a matching manifest filename' {
+        $Root = Join-Path $TestDrive Identity
+        $env:PSModulePath = $Root
+        $Expected = [IO.Directory]::CreateDirectory("$Root/DPCase/1.0.0").FullName
+        Set-Content -LiteralPath "$Expected/DPCase.psd1" -Value "@{ ModuleVersion = '1.0.0' }"
+        if (!(Test-Path -LiteralPath "$Root/dpcase")) {
+            foreach ($Spelling in 'dpcase', 'DPCase') {
+                $null = [IO.Directory]::CreateDirectory("$Root/$Spelling/2.0.0")
+                Set-Content -LiteralPath "$Root/$Spelling/2.0.0/dpcase.psd1" -Value "@{ ModuleVersion = '2.0.0' }"
+            }
+        } else {
+            (Get-ModuleImportCandidate dpcase -ErrorAction Stop).ModuleBase | Should -BeExactly $Expected
+        }
+        (Get-ModuleImportCandidate DPCase -ErrorAction Stop).ModuleBase | Should -BeExactly $Expected
     }
 
     It 'identifies an unusable file under verbose without treating lower versions as invalid' {
