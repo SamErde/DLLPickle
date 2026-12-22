@@ -63,6 +63,10 @@
                                 <PropertyName>Version</PropertyName>
                             </ListItem>
                             <ListItem>
+                                <Label>Scope</Label>
+                                <PropertyName>Scope</PropertyName>
+                            </ListItem>
+                            <ListItem>
                                 <Label>ModuleBase</Label>
                                 <PropertyName>ModuleBase</PropertyName>
                             </ListItem>

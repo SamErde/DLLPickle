@@ -29,9 +29,15 @@ None.
 
 ## DESCRIPTION
 
-Searches PSModulePath in order and looks up available versions by module name.
-Duplicate installations can affect the result. Verify the actual loaded copy with
-`Get-Module -Name Pester | Select-Object Version, Path` for the Pester example.
+On unreleased main, each distinct name selects the highest available module
+version in the first eligible `PSModulePath` root containing a usable installation.
+Only absolute roots are considered. The module directory and optional version
+directory must be real directories under that root. Linked installations are
+excluded. Missing or unusable candidates produce a nonterminating error.
+Use `-ErrorAction Stop` to stop on the first error.
+
+In 2.4.0 a name lookup can return copies outside the chosen root. Check the
+actual loaded copy with `Get-Module -Name Pester | Select-Object Version, Path`.
 
 ## EXAMPLES
 
@@ -50,8 +56,7 @@ Get-ModuleImportCandidate -Name "PSReadLine" -Scope CurrentUser |
     Select-Object Name, Version, Path
 ```
 
-Starts with current-user directories. Check `Path` because the same version
-can also appear in an all-users installation.
+Restricts the estimate to known current-user roots on unreleased main.
 
 ### EXAMPLE 3
 
@@ -65,7 +70,7 @@ Checks multiple names from the pipeline.
 
 ### -Name
 
-The name or array of names of the module to check.
+Literal module names as an array or strings from the pipeline.
 
 ```yaml
 Type: System.String[]
@@ -86,10 +91,9 @@ HelpMessage: ''
 
 ### -Scope
 
-Filters the initial directory search to CurrentUser, AllUsers or Any (default).
-The subsequent name lookup searches all available copies. The reported scope
-describes the initial root and can differ from a returned module's location.
-Use `Path` to verify each result.
+On unreleased main, `CurrentUser` and `AllUsers` restrict selection to known
+per-user and shared module roots respectively. The default `Any` also searches
+custom roots classified as `Unknown`. Check `ModuleBase` to identify the installation.
 
 ```yaml
 Type: System.String
@@ -104,7 +108,10 @@ ParameterSets:
   ValueFromPipelineByPropertyName: false
   ValueFromRemainingArguments: false
 DontShow: false
-AcceptedValues: []
+AcceptedValues:
+- CurrentUser
+- AllUsers
+- Any
 HelpMessage: ''
 ```
 
@@ -123,15 +130,11 @@ Module names supplied through the `Name` parameter or from the pipeline.
 
 ## OUTPUTS
 
-### A full [System.Management.Automation.PSModuleInfo] object with a Scope and custom type name (DLLPickle.ModuleImportCandidate) added
+### System.Management.Automation.PSModuleInfo
 
-The effective module candidate that Import-Module would load for each requested
-name, plus an added `Scope` property.
-
-### System.Management.Automation.PSObject
-
-Equivalent to a decorated `PSModuleInfo` object for output formatting and
-downstream pipeline use.
+Each estimate has an added `Scope` property and the type name
+`DLLPickle.ModuleImportCandidate`. The default view shows name, module version,
+scope and module base on unreleased main.
 
 ## NOTES
 

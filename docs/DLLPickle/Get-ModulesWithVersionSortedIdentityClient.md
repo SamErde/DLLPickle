@@ -29,11 +29,18 @@ None.
 
 ## DESCRIPTION
 
-Checks module import candidates for `Microsoft.Identity.Client.dll` (MSAL).
-Before comparing modules, confirm that `Get-ModuleImportCandidate` finds each
-name. Pass the confirmed names together in one `-Name` array. If the array
-mixes installed and missing modules, the command can recursively search the
-current directory and return an unnamed row for an unrelated DLL.
+On unreleased main, searches each distinct estimated import candidate for
+`Microsoft.Identity.Client.dll` (MSAL). It compares file versions numerically,
+so 6.10 ranks above 6.9. Linked files and directory links are excluded.
+Missing candidates or candidates with only unusable versions produce
+nonterminating errors. Other candidates still contribute results unless you
+use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL.
+
+**In 2.4.0**, confirm that `Get-ModuleImportCandidate` finds a valid folder for
+every name first. Mixing installed and missing names can search the current
+directory and report an unrelated DLL. Pass all confirmed names in one array.
+When a candidate contains several files, check the versions on disk because
+2.4.0 can compare them as text.
 
 ## EXAMPLES
 
@@ -52,17 +59,17 @@ $pair = @(
     [pscustomobject]@{ Name = 'Az.Accounts' }
     [pscustomobject]@{ Name = 'ExchangeOnlineManagement' }
 )
-Get-ModulesWithVersionSortedIdentityClient -Name $pair.Name
+$pair | Get-ModulesWithVersionSortedIdentityClient
 ```
 
-Collects both names from the objects and compares them in one call. Both
-examples return two rows when each module has one candidate containing MSAL.
+On unreleased main this compares both names together. In 2.4.0 use
+`Get-ModulesWithVersionSortedIdentityClient -Name $pair.Name` after checking the candidates.
 
 ## PARAMETERS
 
 ### -Name
 
-One or more module names to compare.
+One or more literal module names to compare.
 
 ```yaml
 Type: System.String[]
@@ -78,7 +85,7 @@ ParameterSets:
   ValueFromRemainingArguments: false
 DontShow: false
 AcceptedValues: []
-HelpMessage: ''
+HelpMessage: Enter literal module names to compare.
 ```
 
 ### CommonParameters
@@ -92,24 +99,25 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ### System.Object
 
-A single object can bind to `-Name` through its `Name` property. Plain strings
-do not bind from the pipeline.
-
-**Avoid multiple pipeline records** in 2.4.0 (Gallery and GitHub) and unreleased
-main. When you pipe two matching objects, the command emits the first result
-and then raises an `Add` error on the second. With default error handling it can emit
-the first row again. With `-ErrorAction Stop` it stops after the first row.
-Use `-Name $pair.Name` as in Example 2 to avoid incomplete or duplicate results.
+Objects bind by their `Name` property. Candidates are resolved again by name,
+even when input objects include paths. Plain strings do not bind from the pipeline.
+Avoid multiple pipeline records in 2.4.0 because they can cause an `Add` error
+and duplicate or incomplete results.
 
 ## OUTPUTS
 
 ### System.Management.Automation.PSCustomObject
 
-For one `-Name` array, returns a row for each candidate containing MSAL,
-sorted by `DLLVersion` descending. Each row has `Name`, `ModuleBase`,
-`ModuleVersion` and `DLLVersion`. Candidates without the DLL produce no row.
+Unreleased main returns one row per candidate with a usable file version.
+`Name` and `ModuleBase` are strings. `ModuleVersion` identifies the module and
+`DLLVersion` is the highest usable MSAL file version. Both are `System.Version`.
+Rows sort by descending `DLLVersion`, then ascending `Name` and `ModuleBase`.
+Candidates without a matching file produce no row.
 
 ## NOTES
+
+This is evidence about installed files. It cannot predict which assembly will
+load, establish a safe import order or guarantee a successful connection.
 
 ## RELATED LINKS
 

@@ -1,0 +1,272 @@
+BeforeAll {
+    $Manifest = (Resolve-Path "$PSScriptRoot/../../src/DLLPickle/DLLPickle.psd1").Path
+    Mock Invoke-RestMethod { throw 'Offline test' }
+    Import-Module $Manifest -Force -ErrorAction Stop
+
+    function Initialize-TestInstallation {
+        param($Root, $Name, $Version = '1.0.0')
+
+        $Base = [IO.Path]::Combine($Root, $Name, $Version)
+        $null = [IO.Directory]::CreateDirectory($Base)
+        Set-Content -LiteralPath "$Base/$Name.psd1" -Value "@{ ModuleVersion = '$Version'; RootModule = '$Name.psm1'; FunctionsToExport = @() }"
+        Set-Content -LiteralPath "$Base/$Name.psm1" -Value "throw 'Discovery must not import $Name'"
+        $Base
+    }
+
+    function Initialize-TestLibrary {
+        param($Base, $Version)
+
+        $Class = 'Fixture' + [guid]::NewGuid().ToString('N')
+        $null = [IO.Directory]::CreateDirectory($Base)
+        Add-Type -OutputAssembly "$Base/Microsoft.Identity.Client.dll" -TypeDefinition @"
+using System.Reflection;
+[assembly: AssemblyVersion("1.2.3.4")]
+[assembly: AssemblyFileVersion("$Version")]
+[assembly: AssemblyInformationalVersion("9.8.7.6")]
+public class $Class {}
+"@
+    }
+
+    $First = Join-Path $TestDrive first
+    $Second = Join-Path $TestDrive second
+    $Alpha = Initialize-TestInstallation $First DPAlpha
+    Initialize-TestLibrary $Alpha '6.9.0.0'
+}
+
+Describe 'Module discovery' {
+    BeforeEach {
+        $OriginalPath = $env:PSModulePath
+        $env:PSModulePath = $First, $Second -join [IO.Path]::PathSeparator
+    }
+
+    AfterEach {
+        $env:PSModulePath = $OriginalPath
+    }
+
+    It 'summarizes one installation with four typed properties using file version' {
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient -Name DPAlpha -ErrorAction Stop)
+        $Rows.Count | Should -Be 1
+        $Row = $Rows[0]
+        $Row.PSObject.Properties.Name | Should -Be @('Name', 'ModuleBase', 'ModuleVersion', 'DLLVersion')
+        $Row.Name | Should -BeOfType [string]
+        $Row.Name | Should -BeExactly DPAlpha
+        $Row.ModuleBase | Should -BeOfType [string]
+        $Row.ModuleBase | Should -BeExactly $Alpha
+        $Row.ModuleVersion | Should -BeOfType [version]
+        $Row.ModuleVersion | Should -Be ([version]'1.0.0')
+        $Row.DLLVersion | Should -BeOfType [version]
+        $Row.DLLVersion | Should -Be ([version]'6.9.0.0')
+    }
+
+    It 'keeps the valid row and reports the missing name without including the working directory' {
+        $Unrelated = Join-Path $TestDrive unrelated
+        Initialize-TestLibrary $Unrelated '8.0.0.0'
+        Push-Location $Unrelated
+        try {
+            $Rows = @(Get-ModulesWithVersionSortedIdentityClient -Name DPAlpha, DPMissing -ErrorVariable Problems -ErrorAction SilentlyContinue -WarningVariable Warnings)
+            $Rows.Count | Should -Be 1
+            $Rows[0].ModuleBase | Should -BeExactly $Alpha
+            $Problems.Count | Should -Be 1
+            $Problems[0].ToString() | Should -Match 'DPMissing'
+            $Warnings | Should -BeNullOrEmpty
+        } finally {
+            Pop-Location
+        }
+    }
+
+    It 'returns one decorated candidate at the highest version in the first root despite a duplicate and newer copy elsewhere' {
+        $null = Initialize-TestInstallation $First DPTwin '1.0.0'
+        $Expected = Initialize-TestInstallation $First DPTwin '2.0.0'
+        $null = Initialize-TestInstallation $Second DPTwin '2.0.0'
+        $null = Initialize-TestInstallation $Second DPTwin '3.0.0'
+        $Candidates = @(Get-ModuleImportCandidate DPTwin -ErrorAction Stop)
+        $Candidates.Count | Should -Be 1
+        $Candidate = $Candidates[0]
+        $Candidate | Should -BeOfType [System.Management.Automation.PSModuleInfo]
+        $Candidate.PSTypeNames[0] | Should -BeExactly 'DLLPickle.ModuleImportCandidate'
+        $Candidate.ModuleBase | Should -BeExactly $Expected
+        $Candidate.Version | Should -Be ([version]'2.0.0')
+    }
+
+    It 'compares property-bound records together like a name array' {
+        $Beta = Initialize-TestInstallation $Second DPBeta
+        Initialize-TestLibrary $Beta '7.0.0.0'
+        $Pair = [pscustomobject]@{ Name = 'DPAlpha' }, [pscustomobject]@{ Name = 'DPBeta' }
+        $Direct = Get-ModulesWithVersionSortedIdentityClient -Name $Pair.Name -ErrorAction Stop
+        $Piped = $Pair | Get-ModulesWithVersionSortedIdentityClient -ErrorAction Stop
+        $Piped.Name | Should -Be @('DPBeta', 'DPAlpha')
+        $Piped.ModuleBase | Should -Be $Direct.ModuleBase
+        $Piped.DLLVersion | Should -Be $Direct.DLLVersion
+    }
+
+    It 'selects file version 6.10 over 6.9 within one installation' {
+        $Multi = Initialize-TestInstallation $First DPMulti
+        Initialize-TestLibrary "$Multi/legacy" '6.9.0.0'
+        Initialize-TestLibrary "$Multi/current" '6.10.0.0'
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient DPMulti -ErrorAction Stop)
+        $Rows.Count | Should -Be 1
+        $Rows[0].DLLVersion | Should -Be ([version]'6.10.0.0')
+    }
+
+    It 'reports unusable metadata once and preserves other usable file versions' {
+        $Bad = Initialize-TestInstallation $First DPBad
+        Set-Content "$Bad/Microsoft.Identity.Client.dll" 'No version resource'
+        $Mixed = Initialize-TestInstallation $First DPMixed
+        Initialize-TestLibrary $Mixed '4.2.0.0'
+        $null = New-Item "$Mixed/other" -ItemType Directory
+        Copy-Item "$Bad/Microsoft.Identity.Client.dll" "$Mixed/other/"
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient DPBad, DPMixed -ErrorAction SilentlyContinue -ErrorVariable Problems)
+        $Rows.Count | Should -Be 1
+        $Rows[0].DLLVersion | Should -Be ([version]'4.2.0.0')
+        $Problems.Count | Should -Be 1
+        $Problems[0].ToString() | Should -Match 'DPBad'
+        { Get-ModulesWithVersionSortedIdentityClient DPBad -ErrorAction Stop } | Should -Throw '*DPBad*'
+    }
+
+    It 'resolves each name once for arrays and piped strings' {
+        $Names = 'DPAlpha', 'DPAlpha', 'DPMissing', 'DPMissing'
+        $Direct = @(Get-ModuleImportCandidate -Name $Names -ErrorAction SilentlyContinue -ErrorVariable DirectErrors)
+        $Piped = @($Names | Get-ModuleImportCandidate -ErrorAction SilentlyContinue -ErrorVariable PipelineErrors)
+        $Direct.Count | Should -Be 1
+        $Piped.Count | Should -Be 1
+        $Piped[0].ModuleBase | Should -BeExactly $Direct[0].ModuleBase
+        $DirectErrors.Count | Should -Be 1
+        $PipelineErrors.Count | Should -Be 1
+        @(Get-ModulesWithVersionSortedIdentityClient DPAlpha, DPAlpha).Count | Should -Be 1
+    }
+
+    It 'orders distinct candidates with equal file versions by name' {
+        $Zulu = Initialize-TestInstallation $Second DPZulu
+        Initialize-TestLibrary $Zulu '6.9.0.0'
+        $Rows = Get-ModulesWithVersionSortedIdentityClient DPZulu, DPAlpha
+        $Rows.Name | Should -Be @('DPAlpha', 'DPZulu')
+    }
+
+    It 'keeps unknown roots unrestricted and selects the copy in the requested scope' {
+        $OriginalData = $env:XDG_DATA_HOME
+        $OriginalProgramFiles = $env:ProgramFiles
+        try {
+            if ($IsWindows) {
+                $env:ProgramFiles = Join-Path $TestDrive shared
+                $KnownRoot = Join-Path $env:ProgramFiles PowerShell/Modules
+                $Scope = 'AllUsers'
+            } else {
+                $env:XDG_DATA_HOME = Join-Path $TestDrive user
+                $KnownRoot = Join-Path $env:XDG_DATA_HOME powershell/Modules
+                $Scope = 'CurrentUser'
+            }
+            $Expected = Initialize-TestInstallation $KnownRoot DPAlpha
+            $env:PSModulePath = $First, $KnownRoot -join [IO.Path]::PathSeparator
+            (Get-ModuleImportCandidate DPAlpha).Scope | Should -BeExactly 'Unknown'
+            $Scoped = Get-ModuleImportCandidate DPAlpha -Scope $Scope -ErrorAction Stop
+            $Scoped.Scope | Should -BeExactly $Scope
+            $Scoped.ModuleBase | Should -BeExactly $Expected
+        } finally {
+            $env:ProgramFiles = $OriginalProgramFiles
+            $env:XDG_DATA_HOME = $OriginalData
+        }
+    }
+
+    It 'recurses only at the literal validated base and never for missing names' {
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
+            if ($Path -or @($LiteralPath).Count -ne 1 -or $LiteralPath[0] -cne $Alpha -or $FollowSymlink) {
+                throw 'Recursive search escaped the candidate'
+            }
+            Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
+        }
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient DPMissing, DPAbsent -ErrorAction SilentlyContinue -ErrorVariable Problems)
+        $Rows.Count | Should -Be 0
+        $Problems.Count | Should -Be 2
+        Should -Invoke Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } -Exactly -Times 0
+        $Valid = Get-ModulesWithVersionSortedIdentityClient DPAlpha, DPMissing -ErrorAction SilentlyContinue
+        $Valid.ModuleBase | Should -BeExactly $Alpha
+        Should -Invoke Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } -Exactly -Times 1
+    }
+
+    It 'rejects a module directory linked outside its root and ignores linked files' {
+        $Outside = Initialize-TestInstallation "$TestDrive/outside" DPLinked
+        Initialize-TestLibrary $Outside '8.0.0.0'
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $null = New-Item "$First/DPLinked" -ItemType $LinkType -Target (Split-Path $Outside)
+        $Local = Initialize-TestInstallation $Second DPLocal
+        $null = New-Item "$Local/redirect" -ItemType $LinkType -Target $Outside
+        if (!$IsWindows) {
+            $null = New-Item "$Local/Microsoft.Identity.Client.dll" -ItemType SymbolicLink -Target "$Outside/Microsoft.Identity.Client.dll"
+        }
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient DPLinked, DPLocal -ErrorVariable Problems -ErrorAction SilentlyContinue)
+        $Rows.Count | Should -Be 0
+        $Problems.Count | Should -Be 1
+        $Problems[0].ToString() | Should -Match 'DPLinked'
+    }
+
+    It 'rejects paths, wildcards and blank names without dropping valid peers' {
+        $Names = '../second/DPAlpha', '..', '.', "$First/DPAlpha", 'DP*', ' ', '', 'DPAlpha'
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient -Name $Names -ErrorAction SilentlyContinue -ErrorVariable Problems)
+        $Rows.Count | Should -Be 1
+        $Rows[0].ModuleBase | Should -BeExactly $Alpha
+        $Problems.Count | Should -Be 7
+        { Get-ModulesWithVersionSortedIdentityClient DPMissing, DPAlpha -ErrorAction Stop } | Should -Throw '*DPMissing*'
+    }
+
+    It 'shows candidate scope and the four comparison fields in a clean process without loading the inspected module or DLL' {
+        $Output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command {
+            param($Manifest, $Root, $Base)
+            $ErrorActionPreference = 'Stop'
+            function global:Invoke-RestMethod { throw 'Offline test' }
+            Import-Module $Manifest -Force
+            $env:PSModulePath = $Root
+            $Candidate = Get-ModuleImportCandidate DPAlpha
+            $Summary = Get-ModulesWithVersionSortedIdentityClient DPAlpha
+            $Identity = [Reflection.AssemblyName]::GetAssemblyName("$Base/Microsoft.Identity.Client.dll")
+            [pscustomobject]@{
+                CandidateSource = (Get-Command Get-ModuleImportCandidate).Module.ModuleBase
+                ComparisonSource = (Get-Command Get-ModulesWithVersionSortedIdentityClient).Module.ModuleBase
+                Candidate = $Candidate | Out-String -Width 300
+                Summary = $Summary | Out-String -Width 300
+                Imported = [bool](Get-Module DPAlpha)
+                Loaded = $Identity.FullName -in [AppDomain]::CurrentDomain.GetAssemblies().FullName
+            } | ConvertTo-Json -Compress
+        } -Args $Manifest, $First, $Alpha
+        $LASTEXITCODE | Should -Be 0
+        $Report = $Output | ConvertFrom-Json
+        $Report.CandidateSource | Should -BeExactly (Split-Path $Manifest)
+        $Report.ComparisonSource | Should -BeExactly (Split-Path $Manifest)
+        $Report.Imported | Should -BeFalse
+        $Report.Loaded | Should -BeFalse
+        foreach ($Label in 'Name', 'Version', 'ModuleBase', 'Scope') {
+            $Report.Candidate | Should -Match "\b$Label\b"
+        }
+        foreach ($Label in 'Name', 'ModuleVersion', 'ModuleBase', 'DLLVersion') {
+            $Report.Summary | Should -Match "\b$Label\b"
+        }
+    }
+
+    It 'explains string and property-name pipeline input in the imported command help' {
+        $CandidateHelp = Get-Help DLLPickle\Get-ModuleImportCandidate -Parameter Name
+        $SummaryHelp = Get-Help DLLPickle\Get-ModulesWithVersionSortedIdentityClient -Parameter Name
+        $CandidateHelp.Description.Text | Should -Match 'pipeline.*strings|strings.*pipeline'
+        $SummaryHelp.Description.Text | Should -Match 'Name property'
+    }
+
+    It 'omits a candidate with only a similarly named file and provides verbose context' {
+        $Empty = Initialize-TestInstallation $First DPEmpty
+        Copy-Item "$Alpha/Microsoft.Identity.Client.dll" "$Empty/Microsoft.Identity.Client.dll.bak"
+        $Records = @(Get-ModulesWithVersionSortedIdentityClient DPEmpty -Verbose -ErrorAction Stop 4>&1)
+        @($Records | Where-Object { $_ -isnot [System.Management.Automation.VerboseRecord] }).Count | Should -Be 0
+        $Records.Message -join ' ' | Should -Match 'No .*Microsoft.Identity.Client.dll.*DPEmpty'
+    }
+
+    It 'retains a correctly spelled installation after a differently cased request' {
+        $Rows = @(Get-ModulesWithVersionSortedIdentityClient dpalpha, DPAlpha -ErrorAction SilentlyContinue)
+        $Rows.Count | Should -Be 1
+        $Rows[0].ModuleBase | Should -BeExactly $Alpha
+    }
+
+    It 'diagnoses malformed names individually without losing valid candidate peers' {
+        $Names = $null, ('DP' + [char]0 + 'Bad'), 'DPAlpha'
+        $Candidates = @(Get-ModuleImportCandidate -Name $Names -ErrorVariable Problems -ErrorAction SilentlyContinue)
+        $Candidates.Count | Should -Be 1
+        $Candidates[0].ModuleBase | Should -BeExactly $Alpha
+        $Problems.Count | Should -Be 2
+    }
+}

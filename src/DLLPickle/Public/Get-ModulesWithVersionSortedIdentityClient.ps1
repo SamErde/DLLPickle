@@ -1,63 +1,81 @@
 function Get-ModulesWithVersionSortedIdentityClient {
     <#
     .SYNOPSIS
-    Get a list of modules with the MSAL, and which versions each have packaged.
+    Compares the highest usable MSAL file version in each estimated module import candidate.
 
     .DESCRIPTION
-    Get a list of modules with the MSAL, and which versions each have packaged.
+    Searches each candidate for Microsoft.Identity.Client.dll and compares file versions numerically.
+    Results are sorted by descending DLLVersion, then Name and ModuleBase. This does not predict which
+    assembly will load or recommend an import order. Use -Verbose to see candidates without a matching file.
+    A missing candidate or a candidate with only unusable file versions produces a nonterminating error.
+    Use -ErrorAction Stop to stop on the first error.
 
     .PARAMETER Name
-    Name of the module.
+    Supply literal module names in an array or pipe objects with a Name property.
+    All records are compared together. Plain strings do not bind from the pipeline.
+
+    .OUTPUTS
+    PSCustomObject with string Name and ModuleBase and System.Version ModuleVersion and DLLVersion.
 
     .EXAMPLE
     Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
-    This will return a list of modules ordered by the version of 'Microsoft.Identity.Client.dll'.
+    Compares packaged MSAL file versions for both candidates.
+
+    .EXAMPLE
+    Get-ModuleImportCandidate -Name 'Az.Accounts','ExchangeOnlineManagement' | Get-ModulesWithVersionSortedIdentityClient
+    Compares both names together. Only the Name property is used to resolve each candidate.
     #>
     [CmdletBinding()]
     param(
-        # A list of module names to evaluate for proper import order.
         [Parameter(
             Position = 0,
             ValueFromPipelineByPropertyName,
-            HelpMessage = 'Enter a list of names to evaluate. Wildcards are allowed.'
+            HelpMessage = 'Enter literal module names to compare.'
         )]
         [string[]]$Name
     )
 
     begin {
-        $ModulesWithVersionSortedIdentityClient = [System.Collections.Generic.List[PSCustomObject]]::new()
+        $Names = [System.Collections.Generic.List[string]]::new()
     } # end begin block
 
     process {
+        if ($null -ne $Name) {
+            $Names.AddRange($Name)
+        }
+    }
 
-        # Call the function to determine the path and version of each module.
-        $ModuleInfo = Get-ModuleImportCandidate -Name $Name
-
-        # Find the version of 'Microsoft.Identity.Client.dll' that is packaged with each module.
-        foreach ($Module in $ModuleInfo) {
-            $DllVersion = Get-ChildItem -Path $Module.ModuleBase -File -Include 'Microsoft.Identity.Client.dll' -Recurse -Force |
-                Sort-Object -Property { $_.VersionInfo.FileVersion } -Descending |
-                Select-Object -First 1 -Property @{Name = 'DLLVersion'; Expression = { [version]($_.VersionInfo.FileVersion) } }
-
-            if (-not $DllVersion) {
+    end {
+        if (!$Names.Count) { return }
+        $Candidates = Get-ModuleImportCandidate -Name $Names
+        $Results = foreach ($Module in $Candidates) {
+            $Files = Get-ChildItem -LiteralPath $Module.ModuleBase -File -Filter 'Microsoft.Identity.Client.dll' -Recurse -Force |
+                Where-Object { !$_.LinkTarget -and $_.Name -eq 'Microsoft.Identity.Client.dll' }
+            if (-not $Files) {
                 Write-Verbose "No 'Microsoft.Identity.Client.dll' found in $($Module.ModuleBase)."
                 continue
             }
 
-            # Store the module and DLL information in a custom object.
-            $ThisModule = [PSCustomObject]@{
+            $Highest = $null
+            foreach ($File in $Files) {
+                $Version = $null
+                if ([version]::TryParse($File.VersionInfo.FileVersion, [ref]$Version) -and $Version -gt $Highest) {
+                    $Highest = $Version
+                }
+            }
+            if (!$Highest) {
+                Write-Error "No usable MSAL file version for '$($Module.Name)' in '$($Module.ModuleBase)'." -Category InvalidData -TargetObject $Module.ModuleBase
+                continue
+            }
+
+            [PSCustomObject]@{
                 Name          = $Module.Name
                 ModuleBase    = $Module.ModuleBase
                 ModuleVersion = $Module.Version
-                DLLVersion    = $DllVersion.DLLVersion
+                DLLVersion    = $Highest
             }
-
-            # Add the module information to the ordered list.
-            $ModulesWithVersionSortedIdentityClient.Add($ThisModule)
         }
 
-        # Sort the modules by DLL version in descending order.
-        $ModulesWithVersionSortedIdentityClient = $ModulesWithVersionSortedIdentityClient | Sort-Object -Property DLLVersion -Descending
-        $ModulesWithVersionSortedIdentityClient
-    } # end process block
+        $Results | Sort-Object -Property @{ Expression = 'DLLVersion'; Descending = $true }, Name, ModuleBase
+    } # end block
 } # end Get-ModulesWithVersionSortedIdentityClient function
