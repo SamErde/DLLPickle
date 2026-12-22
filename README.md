@@ -15,9 +15,23 @@ A PowerShell module that helps you get un-stuck from dependency version conflict
 
 ## 🧑‍💻 Getting Started
 
+**After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
+
+1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
+
+The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
+
+| What you see | What to do next |
+| --- | --- |
+| `WithBroker` method missing | Compare the Graph and Exchange versions and import order with [#156](https://github.com/SamErde/DLLPickle/issues/156#issuecomment-4180311015). This was an earlier broker error. |
+| `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
+| Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
+
 ### Prerequisites
 
-Use PowerShell **Core 7.4 or later** to import the module. Import makes the commands available and may check for updates. Run `Import-DPLibrary` separately to preload dependencies.
+Use PowerShell **Core 7.4 or later** to import DLLPickle. Import makes the commands available and may check for updates. Preloading is optional.
 
 - [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. A newer host does not add another bundle.
 - Unreleased `main` selects 7.4 / .NET 8, 7.5 / .NET 9 or 7.6 / .NET 10. Preload rejects unknown lines (including 7.7) and CLR mismatches. See the [development matrix](docs/generated/Support-Matrix.md) and [dated lifecycle assessment](docs/Architecture.md) before selecting a runtime.
@@ -35,41 +49,55 @@ Or, with **Microsoft.PowerShell.PSResourceGet**:
 Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
-### Using
+### Inspect installed copies
 
-Start a fresh session and preload **before importing service modules**. Check for failed result rows before connecting.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
 
 ```powershell
-Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop && Import-DPLibrary
+Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop
+$names = 'Microsoft.Graph.Authentication', 'ExchangeOnlineManagement'
+'Available copies'
+Get-Module -ListAvailable -Name $names | Format-List Name, Version, Path
+'Estimated import candidates'
+Get-ModuleImportCandidate -Name $names | Format-List Name, Version, Path, ModuleBase
 ```
 
-For diagnostic detail, add `-ShowLoaderExceptions -Verbose`.
+**Stop if any name lacks a candidate with a valid module folder.** Check `$env:PSModulePath` and the installed folders. Mixing found and missing modules in the next command can search your current directory and report an unrelated DLL.
+
+Once you've confirmed every candidate, compare the packaged files in the same inspection process.
+
+```powershell
+Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
+    Format-List Name, ModuleVersion, ModuleBase, DLLVersion
+```
+
+`DLLVersion` is the file version of one packaged `Microsoft.Identity.Client.dll` (MSAL) under the candidate folder. If a module has no row, the search reported no matching file for it. Check the verbose output and folder. A command may use a private copy. These results cannot tell you which DLL a command used or whether sign-in will work.
 
 ### Commands
 
-**Primary:**
+- `Get-ModuleImportCandidate` estimates which installed module PowerShell might select.
+- `Get-ModulesWithVersionSortedIdentityClient` compares packaged MSAL files for those candidates.
+- `Find-DLLInPSModulePath` searches module directories by file and product metadata. Use `-Path` for an existing Windows PowerShell module root outside `PSModulePath`.
+- `Get-ModulesWithDependency` searches installed resources using PSResourceGet file-list metadata. Missing metadata can hide matches.
+- `Test-DPLibraryConflict` checks loaded module names in the current session. The default list covers #174 only. Missing rules can leave you with no entries. An empty result cannot rule out #343 or prove compatibility.
+- `Get-DPConfig` and `Set-DPConfig` read and change DLLPickle settings.
 
-- `Import-DPLibrary` — preload DLLPickle-managed assemblies in dependency-aware order.
-- `Import-DPBaseProfile` — preload, then import the validated base-profile modules (Exchange Online, Teams, Graph, Az.Accounts) in a known-good order.
-- `Test-DPLibraryConflict` — report known-incompatible module pairs loaded in the current session, with the workaround.
-- `Get-DPConfig` / `Set-DPConfig` — view or change configuration (for example, show logo, skip libraries).
+See [session checks](docs/Troubleshooting.md#check-module-locations), the [docs index](docs/index.md) and the [command reference](docs/DLLPickle.md).
 
-**Inspection helpers:**
+### Optional preload commands
 
-- `Find-DLLInPSModulePath` — find DLLs across module paths, filtered by product metadata.
-- `Get-ModuleImportCandidate` — estimate which installed module version would import.
-- `Get-ModulesWithDependency` — list installed modules that package a given dependency.
-- `Get-ModulesWithVersionSortedIdentityClient` — compare modules by packaged `Microsoft.Identity.Client.dll` version.
+Skip both commands for the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409). Preload can introduce a conflict. Reserve it for a workload that fails without preload, succeeds with it and passes the other checks for those exact versions. In a fresh `pwsh -NoProfile` process, before any service modules, import DLLPickle with `Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop`. If import succeeds, choose one option.
 
-> From PowerShell Core, inspect Windows PowerShell installations outside `PSModulePath` with `Find-DLLInPSModulePath -Path` and an existing module root. `Get-ModulesWithDependency` relies on PSResourceGet file metadata. See [Troubleshooting](docs/Troubleshooting.md).
+- `Import-DPLibrary` attempts to load the bundled dependencies. Add `-ShowLoaderExceptions -Verbose` for details. Check the rows before importing service modules.
+- `Import-DPBaseProfile` calls `Import-DPLibrary` itself. By default it then imports ExchangeOnlineManagement, MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts in that order. **It can continue importing modules after a failed preload row.**
 
-Full syntax and examples: [docs index](docs/index.md) · [command reference](docs/DLLPickle.md).
+Check every result before connecting. On an error or any `Failed` row, stop and start a new process before retrying. Removing modules won't reset the loaded assemblies.
 
 ## 🥒 How It Works
 
-Many PowerShell modules — Az, Exchange Online, Microsoft Graph, Teams, and more — bundle their own copy of the Microsoft Authentication Library (MSAL) and related DLLs. A shared assembly load context can load only one version per simple assembly name, so when two modules ship different versions you hit *"an assembly with the same name is already loaded"* and authentication breaks.
+Microsoft service modules often ship their own versions of the same library. The default assembly load context can hold only one version per simple name. Preloading attempts to load DLLPickle's copies there before service modules load. A later request may fail if it needs a different version. Modules with private load contexts can use other copies.
 
-`Import-DPLibrary` loads bundled dependencies into the default context so later consumers can reuse them. Private contexts can use other versions. Keep ExchangeOnlineManagement and Az.Storage in separate PowerShell processes for the [OData conflict](docs/Troubleshooting.md).
+For the [Az.Storage and Exchange OData conflict](docs/Troubleshooting.md#issue-174-azstorage-and-exchangeonlinemanagement-odata), keep the workloads in separate PowerShell processes.
 
 For the full explanation (and the real-world issues that motivated it), read the [Deep Dive](docs/Deep-Dive.md).
 
