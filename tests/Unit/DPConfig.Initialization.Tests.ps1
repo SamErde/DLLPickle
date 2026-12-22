@@ -9,7 +9,8 @@ BeforeAll {
     Set-Content "$TestDrive/Private/Offline.ps1" -Value '
         function Join-Path($Path, $ChildPath) {
             if ($ChildPath -eq "DLLPickle") {
-                if ($IsMacOS -and $Path -eq [Environment]::GetFolderPath("ApplicationData", "DoNotVerify")) {
+                if ($IsMacOS -and -not [IO.Path]::IsPathFullyQualified([string]$env:XDG_CONFIG_HOME) -and
+                    $Path -eq [Environment]::GetFolderPath("ApplicationData", "DoNotVerify")) {
                     return "$PSScriptRoot/legacy"
                 }
                 return $PSScriptRoot
@@ -26,23 +27,28 @@ BeforeAll {
 }
 
 Describe 'Source module initialization' -Tag Unit {
+    BeforeEach {
+        $script:PreviousXdg = $env:XDG_CONFIG_HOME
+        $env:XDG_CONFIG_HOME = $TestDrive
+    }
+
     AfterEach {
+        $env:XDG_CONFIG_HOME = $PreviousXdg
         Remove-Module OfflinePreferences -Force -ErrorAction SilentlyContinue
+        foreach ($File in 'config.json', 'legacy/config.json', 'lookup') {
+            $Fixture = Join-Path "$TestDrive/Private" $File
+            if ([IO.File]::Exists($Fixture)) { [IO.File]::Delete($Fixture) }
+        }
     }
 
     if ($IsMacOS) {
         It 'suppresses automatic lookup for invalid legacy macOS preferences without migrating on import' {
-            $Previous = $env:XDG_CONFIG_HOME
-            try {
-                $env:XDG_CONFIG_HOME = $null
-                $null = New-Item "$TestDrive/Private/legacy" -ItemType Directory
-                Set-Content "$TestDrive/Private/legacy/config.json" -Value '{invalid'
-                Import-Module $ModulePath -Force -ErrorAction Stop
-                "$TestDrive/Private/lookup" | Should -Not -Exist
-                "$TestDrive/Private/config.json" | Should -Not -Exist
-            } finally {
-                $env:XDG_CONFIG_HOME = $Previous
-            }
+            $env:XDG_CONFIG_HOME = $null
+            $null = New-Item "$TestDrive/Private/legacy" -ItemType Directory
+            Set-Content "$TestDrive/Private/legacy/config.json" -Value '{invalid'
+            Import-Module $ModulePath -Force -ErrorAction Stop
+            "$TestDrive/Private/lookup" | Should -Not -Exist
+            "$TestDrive/Private/config.json" | Should -Not -Exist
         }
     }
 
