@@ -7,6 +7,8 @@ param(
 )
 
 BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     . (Join-Path $PSScriptRoot '../../src/DLLPickle/Public/Get-DPConfig.ps1')
     $FixturePath = Join-Path $TestDrive 'config.json'
     # Redirect only file access. Parsing and validation execute the production code.

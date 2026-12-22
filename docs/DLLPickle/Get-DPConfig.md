@@ -52,6 +52,10 @@ returns all three defaults. Main also does this for validation failures.
 With `-ErrorAction Stop`, a reported error stops the command before it returns
 defaults.
 
+On unreleased main, the skip list is always a string array, including on
+fallback. A configuration error stops preload and suppresses the automatic
+update lookup. See [configuration recovery](../Troubleshooting.md#configuration-recovery).
+
 ## EXAMPLES
 
 ### EXAMPLE 1

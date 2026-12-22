@@ -30,25 +30,21 @@ Saves the current user's preferences in `DLLPickle/config.json` under the
 application data folder. A missing file starts with update checks and the
 logo enabled and an empty skip list.
 
-**Correction to `Get-Help Set-DPConfig -Parameter Reset` in Gallery and
-GitHub 2.4.0 and unreleased main.** The help says reset ignores other
-parameters. In both versions, `-Reset` starts from defaults and **any
-preference PowerShell binds overrides its default**. For example,
-`-SkipLibraries` can leave DLLs excluded. For a full reset, omit all three
-preferences and check that neither a splatted argument nor
-`$PSDefaultParameterValues` supplies them.
+**Unreleased main** requires a preference or `-Reset`. If a script used a
+bare `Set-DPConfig` to initialize a missing file, use `Set-DPConfig -Reset`
+only when you intend to replace any existing settings.
 
-Without `-Reset`, the writer reads the existing file and rewrites all three
-preferences. A partial edit can change invalid data. For example, 2.4.0
-accepts a single filename stored as a JSON string, while unreleased main's
-reader rejects it. In either version, changing only `-ShowLogo` can save
-that string as a one-element array, making the exclusion effective on main.
-Unknown settings are discarded.
+A partial update validates the file with the same rules as
+[Get-DPConfig](Get-DPConfig.md) and keeps unknown JSON values. If the file
+is unreadable, invalid or cannot be preserved, the update stops. Back up a
+suspect file and repair it or explicitly reset it. Reset discards unknown
+settings and starts with defaults. Bound preferences then override those
+defaults, including splatted arguments and `$PSDefaultParameterValues`.
 
-If parsing raises an error, continuing can overwrite the file with defaults
-plus your changes. `-ErrorAction Stop` stops that write on a reported error
-but cannot prevent silent conversions. Back up a suspect file before editing.
-Check all three values with [Get-DPConfig](Get-DPConfig.md) before preload.
+**Gallery and GitHub 2.4.0** apply those same reset overrides despite the
+older help text. Partial changes can silently convert invalid settings,
+discard unknown fields or overwrite a damaged file when a read error is
+ignored. Verify the saved preferences before preload.
 
 ## EXAMPLES
 
@@ -81,7 +77,17 @@ Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
 Replaces saved preferences, keeping the default logo and empty skip list
-but disabling the DLLPickle update check on subsequent module imports.
+but disabling the automatic update preference.
+
+### EXAMPLE 4
+
+```powershell
+Set-DPConfig -SkipLibraries @() -WhatIf
+Set-DPConfig -SkipLibraries @() -PassThru
+```
+
+On unreleased main, preview clearing all exclusions, then save the change
+and return the effective preferences.
 
 ## PARAMETERS
 
@@ -131,7 +137,11 @@ HelpMessage: ''
 
 Replaces the saved list of bundled DLL file names to exclude from subsequent
 preload attempts. This setting cannot unload assemblies or control dependencies
-loaded by other modules. Check `Get-DPConfig` before changing it.
+loaded by other modules. On unreleased main supply literal DLL filenames.
+Blank entries, paths and wildcard expressions are rejected. The first spelling
+of each name is kept in order, ignoring case. Use `@()` to clear the list.
+An unrelated update preserves legacy strings. Blank entries do nothing and
+paths or patterns cannot match a bundled filename as intended.
 
 ```yaml
 Type: System.String[]
@@ -216,9 +226,13 @@ After a successful write, `-PassThru` returns these preferences.
 
 ## NOTES
 
-Reset supports `-WhatIf` and `-Confirm`. With `-Reset -WhatIf`, even
-`-PassThru` returns no object. A partial edit with `-WhatIf -PassThru`
-can return proposed values even when nothing was saved.
+On unreleased main, reset and partial updates both honor `-WhatIf` and
+`-Confirm` before creating a directory or writing. Previewing or declining
+returns no object or success message. Successful writes are silent by default.
+Use `-Verbose` for feedback or `-PassThru` for one saved object. Directory
+and write failures terminate without a success object.
+
+In 2.4.0 a partial edit with `-WhatIf -PassThru` can return unsaved values.
 
 ## RELATED LINKS
 

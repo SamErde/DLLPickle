@@ -1,6 +1,9 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Get-DPConfig.ps1')))
+    Mock Join-Path { "$TestDrive/preferences" } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
 }
 
 Describe 'Get-DPConfig' -Tag 'Unit' {

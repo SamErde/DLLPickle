@@ -1,6 +1,9 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Set-DPConfig.ps1')))
+    Mock Join-Path { "$TestDrive/preferences" } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
 }
 
 Describe 'Set-DPConfig' -Tag 'Unit' {
@@ -99,16 +102,10 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
             Mock -CommandName Write-Host -MockWith {}
         }
 
-        It 'Writes an error and continues with defaults' {
-            $Result = Set-DPConfig -CheckForUpdates $false -PassThru -ErrorAction SilentlyContinue -ErrorVariable ConfigReadError
-
-            $Result.CheckForUpdates | Should -BeFalse
-            $Result.ShowLogo | Should -BeTrue
-            @($Result.SkipLibraries | Where-Object { $null -ne $_ }) | Should -HaveCount 0
-            $ConfigReadError | Should -Not -BeNullOrEmpty
-            ($ConfigReadError | ForEach-Object { $_.FullyQualifiedErrorId }) | Should -Contain 'DPConfigReadFailed,Set-DPConfig'
-
-            Assert-MockCalled -CommandName Set-Content -Times 1 -Exactly
+        It 'terminates without replacing invalid JSON even with error display suppressed' {
+            { Set-DPConfig -CheckForUpdates $false -PassThru -ErrorAction SilentlyContinue } |
+                Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+            Assert-MockCalled -CommandName Set-Content -Times 0 -Exactly
         }
     }
 

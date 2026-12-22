@@ -32,6 +32,26 @@ repeatable diagnostics when Microsoft service modules load conflicting
 assemblies. The default tests use synthetic modules and do not require service
 credentials, VS Code, Azure Automation, or PSGallery module installation.
 
+## Configuration recovery
+
+On unreleased main, `DPConfigReadFailed` stops a partial update and prevents
+preload. The source module skips its automatic update lookup and keeps
+configuration commands available. Use `Get-DPConfig -ErrorAction Stop` to
+avoid mistaking fallback defaults for saved preferences.
+
+Back up `DLLPickle/config.json` under your application data folder. Repair
+the file to keep future settings, or replace it if you can discard them.
+For example, preview a reset, then save it with both flags disabled.
+
+```powershell
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -WhatIf
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -PassThru
+Get-DPConfig -ErrorAction Stop | ConvertTo-Json
+```
+
+Reapply any required exclusions before preload. Use literal DLL filenames.
+See [Set-DPConfig](DLLPickle/Set-DPConfig.md) for the differences in 2.4.0.
+
 ## Supported runtime (and Windows PowerShell 5.1)
 
 Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later. Import exposes commands and may check for updates. It doesn't preload the bundle.
