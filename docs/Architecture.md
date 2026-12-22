@@ -129,6 +129,7 @@ Every tracked assembly is classified into exactly one of:
 
 ## 6. Invariants (and the gate that enforces each)
 
+- **Public commands agree across the checkout.** Each `*.ps1` under `src/DLLPickle/Public/`, including subdirectories, defines one top-level function named after the file. Nested helpers are ignored. The script basenames, explicit `FunctionsToExport` entries and functions exported by the imported checkout must match exactly, including case, in any order. Names must be unique under case-insensitive lookup. See `tests/Unit/PublicExports.Tests.ps1`.
 - **Each TFM must contain the preload assemblies and required universal assets.** Exclude blocked assemblies unless policy requires them for the universal artifact. `tests/Integration/DependencyPolicyRealization.Tests.ps1` checks the current profile's top-level DLLs, including the universal exception and unexpected assemblies.
 - **No preloaded assembly is loaded into two ALCs at once** in the four-module scenario. Maintainers must inspect the real-module snapshots in both import orders. The profile gate checks for drift from accepted evidence. The synthetic #34 integration test checks one default-context copy each of `Microsoft.Identity.Client` and `Microsoft.IdentityModel.Abstractions`.
 - **Apply blocks within their platform scope.** `Import-DPLibrary` filters host-provided names from `SupportedRuntimeProfiles.json` before loading. The universal artifact includes `System.Security.Cryptography.ProtectedData.dll` in all three TFMs. It is eligible on Linux and macOS and filtered on Windows. `System.Diagnostics.DiagnosticSource.dll` stays out of all three. See §3 and the exact-runtime integration tests.
@@ -258,7 +259,7 @@ Detailed status for open and in-progress maintenance traps is tracked in the [ga
 | [GAP-005](gaps/GAP-005-odata-conflict-expectation-management.md) | resolved | OData/#174 expectation management is explicit in known-conflict data, docs, and policy tests; changes require runtime re-adjudication. |
 | [GAP-006](gaps/GAP-006-release-dispatch-process-trap.md) | resolved | The manual release dispatch runbook (§8.3) documents dispatch and partial-failure recovery; guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`. |
 | [GAP-007](gaps/GAP-007-required-status-check-ruleset-audit.md) | open | Required status-check ruleset configuration lives partly outside the repository and needs an auditable repo-local snapshot or procedure. |
-| [GAP-008](gaps/GAP-008-manifest-export-drift.md) | open | Manifest `FunctionsToExport` should be guarded against drift from intended public functions. |
+| [GAP-008](gaps/GAP-008-manifest-export-drift.md) | resolved | `tests/Unit/PublicExports.Tests.ps1` checks the public command invariant in §6. |
 | [GAP-010](gaps/GAP-010-unresolved-review-thread-maintenance.md) | resolved | Review-thread maintenance workflow is documented in §9.1; kept separate from GAP-007 (configuration audit) by design. |
 | [GAP-011](gaps/GAP-011-docs-implementation-drift.md) | resolved | Gap register status/index/resolution drift is guarded by `tests/Unit/GapRegister.Tests.ps1`; related-docs updates remain review-only. |
 
