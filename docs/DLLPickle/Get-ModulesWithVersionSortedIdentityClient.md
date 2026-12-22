@@ -34,7 +34,8 @@ On unreleased main, searches each distinct estimated import candidate for
 so 6.10 ranks above 6.9. Linked files and directory links are excluded.
 Missing candidates or candidates with only unusable versions produce
 nonterminating errors. Other candidates still contribute results unless you
-use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL.
+use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL
+and see the path of each file skipped for an unusable version.
 
 **In 2.4.0**, confirm that `Get-ModuleImportCandidate` finds a valid folder for
 every name first. Mixing installed and missing names can search the current

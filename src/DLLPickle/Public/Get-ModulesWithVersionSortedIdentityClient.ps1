@@ -6,7 +6,7 @@ function Get-ModulesWithVersionSortedIdentityClient {
     .DESCRIPTION
     Searches each candidate for Microsoft.Identity.Client.dll and compares file versions numerically.
     Results are sorted by descending DLLVersion, then Name and ModuleBase. This does not predict which
-    assembly will load or recommend an import order. Use -Verbose to see candidates without a matching file.
+    assembly will load or recommend an import order. Use -Verbose to see absent files and unusable file versions.
     A missing candidate or a candidate with only unusable file versions produces a nonterminating error.
     Use -ErrorAction Stop to stop on the first error.
 
@@ -48,7 +48,7 @@ function Get-ModulesWithVersionSortedIdentityClient {
     end {
         if (!$Names.Count) { return }
         $Candidates = Get-ModuleImportCandidate -Name $Names
-        $Results = foreach ($Module in $Candidates) {
+        [object[]]$Results = foreach ($Module in $Candidates) {
             $Files = Get-ChildItem -LiteralPath $Module.ModuleBase -File -Filter 'Microsoft.Identity.Client.dll' -Recurse -Force |
                 Where-Object { !$_.LinkTarget -and $_.Name -eq 'Microsoft.Identity.Client.dll' }
             if (-not $Files) {
@@ -59,7 +59,9 @@ function Get-ModulesWithVersionSortedIdentityClient {
             $Highest = $null
             foreach ($File in $Files) {
                 $Version = $null
-                if ([version]::TryParse($File.VersionInfo.FileVersion, [ref]$Version) -and $Version -gt $Highest) {
+                if (![version]::TryParse($File.VersionInfo.FileVersion, [ref]$Version)) {
+                    Write-Verbose "Skipping '$($File.FullName)' because its file version is unusable."
+                } elseif ($Version -gt $Highest) {
                     $Highest = $Version
                 }
             }
@@ -76,6 +78,17 @@ function Get-ModulesWithVersionSortedIdentityClient {
             }
         }
 
-        $Results | Sort-Object -Property @{ Expression = 'DLLVersion'; Descending = $true }, Name, ModuleBase
+        # Linguistic sorting can treat distinct filesystem spellings as equal.
+        if ($Results.Count -gt 1) {
+            [array]::Sort[object]($Results, [Comparison[object]] {
+                    param($Left, $Right)
+                    $Order = $Right.DLLVersion.CompareTo($Left.DLLVersion)
+                    if ($Order) { return $Order }
+                    $Order = [string]::CompareOrdinal($Left.Name, $Right.Name)
+                    if ($Order) { return $Order }
+                    return [string]::CompareOrdinal($Left.ModuleBase, $Right.ModuleBase)
+                })
+        }
+        if ($Results) { $Results }
     } # end block
 } # end Get-ModulesWithVersionSortedIdentityClient function

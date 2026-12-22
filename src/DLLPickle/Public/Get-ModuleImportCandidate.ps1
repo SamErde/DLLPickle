@@ -43,8 +43,9 @@ function Get-ModuleImportCandidate {
     )
 
     begin {
-        $Comparer = if ($IsLinux) { [StringComparer]::Ordinal } else { [StringComparer]::OrdinalIgnoreCase }
-        $Seen = [System.Collections.Generic.HashSet[string]]::new($Comparer)
+        # Case sensitivity can vary by volume. Deduplicate exact requests and resolved installations separately.
+        $Requested = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $Emitted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 
         $ModulePaths = foreach ($Path in $env:PSModulePath -split [IO.Path]::PathSeparator) {
             if (![IO.Path]::IsPathFullyQualified($Path)) { continue }
@@ -57,7 +58,7 @@ function Get-ModuleImportCandidate {
 
     process {
         foreach ($ModuleName in ($Name ?? @(''))) {
-            if (!$Seen.Add($ModuleName)) { continue }
+            if (!$Requested.Add($ModuleName)) { continue }
             if ([string]::IsNullOrWhiteSpace($ModuleName) -or $ModuleName -in '.', '..' -or
                 $ModuleName -match '[\x00\\/:*?\[\]]') {
                 Write-Error "Expected a literal module name, got '$ModuleName'." -Category InvalidArgument -TargetObject $ModuleName
@@ -70,17 +71,24 @@ function Get-ModuleImportCandidate {
                 if (!$Folder.Exists -or $Folder.LinkTarget) { continue }
 
                 # Get-Module can return copies from every root, including duplicate versions.
-                $Available ??= @(Get-Module -Name $ModuleName -ListAvailable)
+                $Available ??= @(Get-Module -Name ([WildcardPattern]::Escape($ModuleName)) -ListAvailable)
                 $Candidate = $Available |
                     Where-Object {
                         if ($_.Name -ne $ModuleName -or ![IO.Path]::IsPathFullyQualified($_.ModuleBase)) { return $false }
                         $Relative = [IO.Path]::GetRelativePath($Folder.FullName, $_.ModuleBase)
+                        if ($Relative -ne '.' -and $Relative -ne $_.Version.ToString()) { return $false }
                         $Base = [IO.DirectoryInfo]::new($_.ModuleBase)
-                        ($Relative -eq '.' -or $Relative -eq $_.Version.ToString()) -and $Base.Exists -and !$Base.LinkTarget
+                        $Installation = if ($Relative -eq '.') { $Base } else { $Base.Parent }
+                        # GetRelativePath folds case on Windows and macOS, even on case-sensitive volumes.
+                        # The volume already matched. Ignore drive-letter casing when comparing directories.
+                        $Offset = [IO.Path]::GetPathRoot($Folder.FullName).Length
+                        $Base.Exists -and !$Base.LinkTarget -and !$Installation.LinkTarget -and
+                        [string]::Equals($Installation.Parent.FullName.Substring($Offset), $Folder.Parent.FullName.Substring($Offset), [StringComparison]::Ordinal)
                     } |
                     Sort-Object -Property Version -Descending |
                     Select-Object -First 1
                 if ($Candidate) {
+                    if (!$Emitted.Add($Candidate.ModuleBase)) { break }
                     $Candidate | Add-Member -NotePropertyName Scope -NotePropertyValue $Root.Scope
                     $Candidate.PSObject.TypeNames.Insert(0, 'DLLPickle.ModuleImportCandidate')
                     $Candidate

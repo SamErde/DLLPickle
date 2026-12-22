@@ -299,4 +299,67 @@ Describe 'Module discovery' {
         { $Pair | Get-ModulesWithVersionSortedIdentityClient -ErrorAction Stop } | Should -Throw '*literal module name*'
         { Get-ModulesWithVersionSortedIdentityClient -ErrorAction Stop } | Should -Not -Throw
     }
+
+    It 'resolves a literal module name containing a backtick' {
+        $Expected = Initialize-TestInstallation $First 'DP`Tick'
+        $Candidate = Get-ModuleImportCandidate 'DP`Tick' -ErrorAction Stop
+        $Candidate.ModuleBase | Should -BeExactly $Expected
+    }
+
+    It 'keeps equal-version rows in the same order when names differ by case' {
+        $Upper = Initialize-TestInstallation $First DPCase
+        Initialize-TestLibrary $Upper '5.0.0.0'
+        $Distinct = !(Test-Path -LiteralPath "$First/dpcase")
+        if ($Distinct) {
+            $Lower = Initialize-TestInstallation $First dpcase
+            Initialize-TestLibrary $Lower '5.0.0.0'
+        }
+        $Forward = @(Get-ModulesWithVersionSortedIdentityClient DPCase, dpcase -ErrorAction Stop)
+        $Reverse = @(Get-ModulesWithVersionSortedIdentityClient dpcase, DPCase -ErrorAction Stop)
+        $Forward.Count | Should -Be (1 + [int]$Distinct)
+        $Forward.Name | Should -BeExactly $Reverse.Name
+    }
+
+    It 'identifies an unusable file under verbose without treating lower versions as invalid' {
+        $Base = Initialize-TestInstallation $First DPPartial
+        Initialize-TestLibrary "$Base/current" '6.10.0.0'
+        Initialize-TestLibrary "$Base/older" '6.9.0.0'
+        $BadFile = Join-Path $Base Microsoft.Identity.Client.dll
+        Set-Content -LiteralPath $BadFile -Value 'No version resource'
+        $Records = Get-ModulesWithVersionSortedIdentityClient DPPartial -Verbose -ErrorAction Stop 4>&1
+        $Messages = @($Records | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] -and $_.Message -like '*Microsoft.Identity.Client.dll*' })
+        $Messages.Count | Should -Be 1
+        $Messages[0].Message | Should -Match ([regex]::Escape($BadFile))
+        $Records.DLLVersion | Should -Be ([version]'6.10.0.0')
+    }
+
+    It 'orders distinct Unicode spellings consistently when the filesystem preserves both' {
+        $Composed = 'DPCaf' + [char]0xe9
+        $Decomposed = 'DPCafe' + [char]0x301
+        $One = Initialize-TestInstallation $First $Composed
+        Initialize-TestLibrary $One '5.0.0.0'
+        $Distinct = !(Test-Path -LiteralPath "$First/$Decomposed")
+        if ($Distinct) {
+            $Two = Initialize-TestInstallation $First $Decomposed
+            Initialize-TestLibrary $Two '5.0.0.0'
+        }
+        $Forward = @(Get-ModulesWithVersionSortedIdentityClient $Composed, $Decomposed -ErrorAction Stop)
+        $Reverse = @(Get-ModulesWithVersionSortedIdentityClient $Decomposed, $Composed -ErrorAction Stop)
+        $Forward.Count | Should -Be (1 + [int]$Distinct)
+        $Forward[0].Name.Length | Should -Be $Reverse[0].Name.Length
+    }
+
+    It 'keeps root precedence when search paths differ only in case' {
+        $Early = Join-Path $TestDrive Early
+        $Late = Join-Path $TestDrive early
+        $FirstCopy = Initialize-TestInstallation $Early DPRoot '1.0.0'
+        $Distinct = !(Test-Path -LiteralPath $Late)
+        $SecondCopy = Initialize-TestInstallation $Late DPRoot '2.0.0'
+        if ($IsWindows -and $Early -match '^[a-z]:') {
+            $Early = $Early.Substring(0, 1).ToLowerInvariant() + $Early.Substring(1)
+        }
+        $env:PSModulePath = $Early, $Late -join [IO.Path]::PathSeparator
+        $Expected = if ($Distinct) { $FirstCopy } else { $SecondCopy }
+        (Get-ModuleImportCandidate DPRoot -ErrorAction Stop).ModuleBase | Should -Be $Expected
+    }
 }

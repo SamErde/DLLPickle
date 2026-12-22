@@ -60,7 +60,10 @@ Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
 
 `ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
 
-**Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope. An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version. For a missing row, check errors for unresolved names or unusable versions and `-Verbose` for absent files. Use `-ErrorAction Stop` if you need to stop at the first error.
+**Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
+An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
+For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
+Use `-ErrorAction Stop` if you need to stop at the first error.
 
 Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. `Test-DPLibraryConflict` checks loaded names against a list that covers only #174. An empty result can mean missing rules and cannot rule out #343.
 
