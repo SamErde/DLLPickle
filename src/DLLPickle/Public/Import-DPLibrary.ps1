@@ -4,7 +4,8 @@
     Import DLLPickle dependency libraries.
 
     .DESCRIPTION
-    Import all relevant DLL files for the supported target framework.
+    Import all relevant DLL files for the supported target framework. If preferences cannot be read or validated,
+    preload stops before loading libraries. Repair the file or use Set-DPConfig -Reset.
 
     The latest versions of all dependencies are automatically imported, providing
     backwards compatibility and avoiding version conflicts.
@@ -61,7 +62,7 @@
         [switch]$SuppressLogo
     )
 
-    $Settings = Get-DPConfig
+    $Settings = Get-DPConfig -ErrorAction Stop
 
     if ($Settings.ShowLogo -and -not $SuppressLogo) {
         Show-DPLogo

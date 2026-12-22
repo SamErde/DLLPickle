@@ -32,6 +32,57 @@ repeatable diagnostics when Microsoft service modules load conflicting
 assemblies. The default tests use synthetic modules and do not require service
 credentials, VS Code, Azure Automation, or PSGallery module installation.
 
+## Configuration recovery
+
+On unreleased main, `DPConfigReadFailed` stops a partial update and prevents
+preload. The source module skips its automatic update lookup and keeps
+configuration commands available. Use `Get-DPConfig -ErrorAction Stop` to
+avoid mistaking fallback defaults for saved preferences.
+
+Back up `DLLPickle/config.json` under your roaming ApplicationData folder
+on Windows. On Linux and macOS the base directory is an absolute
+`$XDG_CONFIG_HOME`, or `$HOME/.config` for an unset, empty or relative value.
+Use an absolute path without backslashes on Unix. PowerShell can interpret a
+literal backslash as a separator and select a different profile. DLLPickle
+reports a read error and refuses to save through an ambiguous path.
+
+On macOS, Gallery 2.4.0 uses `~/Library/Application Support/DLLPickle/config.json`
+on .NET 8 and later. Without a valid override, unreleased main reads that
+file only if the new file is missing. A partial save writes the new file
+and leaves the old one intact. Repair an invalid file at the path reported
+by the read error, or use `-Reset` to start over at the new path.
+
+**Before importing on macOS with an absolute override**, check
+`$XDG_CONFIG_HOME/DLLPickle/config.json`. That profile ignores the legacy
+file, including its update opt-out and exclusions. To retain those settings,
+create the destination directories privately (mode `0700` for new directories)
+and copy the legacy file there with its permissions before the first import.
+If a destination file exists, back it up and reconcile the settings instead
+of overwriting it. Verify the saved preferences before preload.
+
+Use a trusted per-user directory that other users cannot modify or redirect.
+If a Windows audit policy applies explicit rules to this file, ask your
+administrator to handle changes. The setter can lose those rules on replacement.
+On Windows, check for named streams, attributes other than Normal or Archive,
+or ownership and access rules that the temporary file cannot match. To start
+over, first verify that a new file will meet your security requirements and
+move the original to a secure backup location that preserves its metadata.
+On Linux, replacing a file requires GNU `cp` at `/usr/bin/cp` or `/bin/cp`.
+If the file is unreadable, restore read access or move it to a secure backup
+location before retrying `-Reset`. On macOS, check for extended access rules
+on the file or inherited from the directory. The setter refuses to discard them.
+
+For example, preview a reset, then save it with both flags disabled.
+
+```powershell
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -WhatIf
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -PassThru
+Get-DPConfig -ErrorAction Stop | ConvertTo-Json
+```
+
+Reapply any required exclusions before preload. Use literal DLL filenames.
+See [Set-DPConfig](DLLPickle/Set-DPConfig.md) for the differences in 2.4.0.
+
 ## Supported runtime (and Windows PowerShell 5.1)
 
 Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later. Import exposes commands and may check for updates. It doesn't preload the bundle.

@@ -39,6 +39,9 @@ Gallery and GitHub 2.4.0 use only `bin/net8.0`. Unreleased `main` selects `net8.
 respectively. It rejects mismatches and unknown lines including 7.7. See
 [recovery steps](../Troubleshooting.md) before reinstalling.
 
+On unreleased main, a configuration read or validation failure stops preload
+before loading any libraries. See [configuration recovery](../Troubleshooting.md#configuration-recovery).
+
 The loader excludes native runtime files and configured `SkipLibraries`
 from the managed DLL list. Main also filters files designated as host-provided
 for the platform. Skipped files have no result row. The loader orders files
