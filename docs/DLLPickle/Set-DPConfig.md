@@ -235,7 +235,13 @@ temporary file in the same directory before replacing the original. It refuses
 to replace a symbolic link at the configuration file path. Use a regular file.
 
 Windows creates the temporary file with an access list restricted to the
-current user. Replacement retains the existing file's access rules.
+current user. Before renaming it over an existing file, the setter verifies
+that the owner, group and access rules match, including which rules are
+inherited. It stops if they differ. Windows replacements, including resets,
+also stop for named data streams or attributes other than Normal or Archive,
+such as read-only, compressed or encrypted files. To start over, move the
+original to a secure backup location that preserves its metadata. Check
+that the new file will meet your access and encryption requirements first.
 
 On macOS the setter checks both files with `/bin/ls -le` before writing.
 It stops if the listing shows extended access rules, including inherited

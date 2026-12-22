@@ -60,7 +60,44 @@ function Write-DPConfigFile {
         }
         $null = Set-Content @WriteOptions
         if ($Destination.Exists) {
-            if (-not $IsWindows) {
+            if ($IsWindows) {
+                # ReplaceFile can turn inherited entries into explicit grants. Rename only an equivalent stage.
+                $Streams = @(Get-Item -LiteralPath $ConfigFile -Stream '*' -Force -ErrorAction Stop)
+                if ($Streams.Count -ne 1 -or $Streams[0].Stream -ne ':$DATA' -or
+                    $Destination.Attributes -notin @([IO.FileAttributes]::Archive, [IO.FileAttributes]::Normal)) {
+                    throw 'Cannot safely replace Windows preferences with extra streams or special attributes.'
+                }
+                $Original = [IO.FileSystemAclExtensions]::GetAccessControl($Destination)
+                $Access = [Security.AccessControl.FileSecurity]::new()
+                $Access.SetAccessRuleProtection($Original.AreAccessRulesProtected, $false)
+                # Let the parent supply inherited rules instead of granting them explicitly.
+                foreach ($Rule in $Original.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier])) {
+                    $Access.AddAccessRule($Rule)
+                }
+
+                # Keep the stage exclusively open while applying and checking the destination access rules.
+                $Locked = [IO.FileSystemAclExtensions]::Create(
+                    [IO.FileInfo]::new($TempPath), [IO.FileMode]::Open, [Security.AccessControl.FileSystemRights]::FullControl,
+                    [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $null
+                )
+                try {
+                    [IO.FileSystemAclExtensions]::SetAccessControl($Locked, $Access)
+                    $Staged = [IO.FileSystemAclExtensions]::GetAccessControl($Locked)
+                    # Ignore only the automatic inheritance marker, retaining protection and per-entry inheritance.
+                    $Expected = $Original.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
+                    $Actual = $Staged.GetSecurityDescriptorSddlForm('Access') -creplace '^D:(P?)AI', 'D:$1'
+                    if ($Expected -cne $Actual -or
+                        $Original.GetSecurityDescriptorSddlForm('Owner, Group') -cne $Staged.GetSecurityDescriptorSddlForm('Owner, Group')) {
+                        throw 'Staged file owner, group or access rules differ from the original.'
+                    }
+                } catch {
+                    [IO.FileSystemAclExtensions]::SetAccessControl($Locked, $Security)
+                    throw
+                } finally {
+                    $Locked.Dispose()
+                }
+                [IO.File]::Move($TempPath, $ConfigFile, $true)
+            } else {
                 $Original = (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction Stop).UnixStat
                 if ($IsLinux) {
                     # The group mode bits can be an ACL mask. Use GNU cp without searching PATH.
@@ -93,8 +130,8 @@ function Write-DPConfigFile {
                     $Original.GroupId -ne $Staged.GroupId -or $Original.Mode -ne $Staged.Mode) {
                     throw 'Staged file owner, group or permissions differ from the original.'
                 }
+                [IO.File]::Replace($TempPath, $ConfigFile, [NullString]::Value)
             }
-            [IO.File]::Replace($TempPath, $ConfigFile, [NullString]::Value)
         } else {
             [IO.File]::Move($TempPath, $ConfigFile)
         }

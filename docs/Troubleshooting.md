@@ -41,6 +41,10 @@ avoid mistaking fallback defaults for saved preferences.
 
 Back up `DLLPickle/config.json` under your application data folder. Repair
 the file to keep future settings, or replace it if you can discard them.
+On Windows, check for named streams, attributes other than Normal or Archive,
+or ownership and access rules that the temporary file cannot match. To start
+over, first verify that a new file will meet your security requirements and
+move the original to a secure backup location that preserves its metadata.
 On Linux, replacing a file requires GNU `cp` at `/usr/bin/cp` or `/bin/cp`.
 If the file is unreadable, restore read access or move it to a secure backup
 location before retrying `-Reset`. On macOS, check for extended access rules

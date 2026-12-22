@@ -10,6 +10,8 @@
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
     Saves use a temporary file in the same directory and refuse to replace a symbolic link.
     Windows creates the temporary file with access restricted to the current user.
+    Windows replacement requires matching owner, group and access rules, no named streams and
+    only Normal or Archive attributes. Back up the file with its metadata before moving it aside.
     Linux replacements require GNU cp at /usr/bin/cp or /bin/cp to preserve permissions and ownership.
     Preserving extended Linux access rules requires ACL-enabled GNU cp and filesystem support.
     The setter does not independently verify individual Linux ACL entries.

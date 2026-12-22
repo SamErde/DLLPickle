@@ -15,6 +15,10 @@ function Read-DPConfigFile {
         return $Settings
     }
 
+    if ($null -eq $Bytes -or $Bytes.Length -eq 0) {
+        throw 'Configuration file is empty.'
+    }
+
     # Get-Content's automatic BOM detection can silently replace undecodable bytes.
     # Match longer preambles first because UTF-32LE starts with the UTF-16LE marker.
     $Prefix = [BitConverter]::ToString($Bytes, 0, [Math]::Min(4, $Bytes.Length))

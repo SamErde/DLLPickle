@@ -14,6 +14,19 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         Mock Join-Path { $Directory } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
     }
 
+    It 'identifies an empty configuration and refuses partial updates' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        [IO.File]::WriteAllText($File, '')
+        $Fallback = Get-DPConfig -ErrorAction SilentlyContinue -ErrorVariable ReadErrors
+        $Fallback.ShowLogo | Should -BeTrue
+        $ReadFailure = @($ReadErrors | Where-Object FullyQualifiedErrorId -EQ 'DPConfigReadFailed,Get-DPConfig')
+        $ReadFailure | Should -HaveCount 1
+        $ReadFailure[0].CategoryInfo.Category | Should -Be 'InvalidData'
+        { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+        [IO.File]::ReadAllText($File) | Should -BeExactly ''
+        $ReadFailure[0].Exception.InnerException.Message | Should -Match 'configuration file is empty'
+    }
+
     It 'resets a damaged file and applies bound preferences before saving' {
         $null = New-Item -Path $Directory -ItemType Directory
         Set-Content -LiteralPath $File -Value '{invalid'
@@ -262,7 +275,7 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         It 'creates the staged file with a protected current-user DACL before writing preferences' {
             $null = New-Item -Path $Directory -ItemType Directory
             [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
-            $Original = (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Access')
+            $Original = Get-Acl -LiteralPath $File
             $Observed = @{}
             Mock Set-Content {
                 $Observed.Security = Get-Acl -LiteralPath $LiteralPath
@@ -274,8 +287,67 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
             $Rules.Count | Should -Be 1
             $Rules[0].AccessControlType | Should -Be 'Allow'
             $Rules[0].IdentityReference.Value | Should -Be ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-            (Get-Acl -LiteralPath $File).GetSecurityDescriptorSddlForm('Access') | Should -BeExactly $Original
+            $Saved = Get-Acl -LiteralPath $File
+            $Saved.Owner | Should -BeExactly $Original.Owner
+            $Saved.Group | Should -BeExactly $Original.Group
+            $Saved.AreAccessRulesProtected | Should -Be $Original.AreAccessRulesProtected
+            # Ignore only the automatic inheritance marker, preserving the inheritance flag on each ACE.
+            $Expected = $Original.GetSecurityDescriptorSddlForm('Access') -creplace '^D:AI', 'D:'
+            ($Saved.GetSecurityDescriptorSddlForm('Access') -creplace '^D:AI', 'D:') | Should -BeExactly $Expected
             (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+
+        It 'retains explicit rules and protection on a private Windows configuration' {
+            Set-DPConfig -Reset
+            $Original = Get-Acl -LiteralPath $File
+            $Original.AreAccessRulesProtected | Should -BeTrue
+            Set-DPConfig -ShowLogo $false
+            $Saved = Get-Acl -LiteralPath $File
+            $Saved.AreAccessRulesProtected | Should -BeTrue
+            $Expected = $Original.GetSecurityDescriptorSddlForm('Access') -creplace '^D:PAI', 'D:P'
+            ($Saved.GetSecurityDescriptorSddlForm('Access') -creplace '^D:PAI', 'D:P') | Should -BeExactly $Expected
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+
+        It 'retains the original when a Windows file lock prevents promotion' {
+            Set-DPConfig -Reset
+            $Original = [IO.File]::ReadAllBytes($File)
+            $Output = [Collections.Generic.List[object]]::new()
+            $Lock = [IO.File]::Open($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+            try {
+                {
+                    Set-DPConfig -Reset -ShowLogo $false -PassThru | ForEach-Object { $Output.Add($_) }
+                } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+            } finally {
+                $Lock.Dispose()
+            }
+            $Output.Count | Should -Be 0
+            [IO.File]::ReadAllBytes($File) | Should -Be $Original
+            [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+        }
+
+        It 'refuses to discard a named Windows stream during reset' {
+            Set-DPConfig -Reset
+            $Original = [IO.File]::ReadAllText($File)
+            Set-Content -LiteralPath $File -Stream 'extra' -Value 'retained'
+            { Set-DPConfig -Reset -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+            [IO.File]::ReadAllText($File) | Should -BeExactly $Original
+            Get-Content -LiteralPath $File -Stream 'extra' | Should -BeExactly 'retained'
+            [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+        }
+
+        It 'refuses to replace a Windows configuration marked read-only' {
+            Set-DPConfig -Reset
+            $Original = [IO.File]::ReadAllText($File)
+            $Attributes = [IO.File]::GetAttributes($File)
+            try {
+                [IO.File]::SetAttributes($File, $Attributes -bor [IO.FileAttributes]::ReadOnly)
+                { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+                [IO.File]::ReadAllText($File) | Should -BeExactly $Original
+                [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+            } finally {
+                [IO.File]::SetAttributes($File, $Attributes)
+            }
         }
 
         It 'rejects invalid primary data even if the default alternate stream is valid' {
