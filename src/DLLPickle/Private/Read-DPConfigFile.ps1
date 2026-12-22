@@ -7,6 +7,8 @@ function Read-DPConfigFile {
 
     $Settings = Get-DPDefaultConfig
     try {
+        # Read the primary stream even if the caller set Get-Content defaults.
+        $PSDefaultParameterValues = @{ Disabled = $true }
         [byte[]]$Bytes = Get-Content -LiteralPath $LiteralPath -Raw -AsByteStream -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] {
         Write-Verbose "No configuration file found at '$LiteralPath'. Returning defaults."

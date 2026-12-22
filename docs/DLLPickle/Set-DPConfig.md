@@ -234,6 +234,13 @@ and write failures terminate without a success object. The writer saves a
 temporary file in the same directory before replacing the original. It refuses
 to replace a symbolic link at the configuration file path. Use a regular file.
 
+On Linux, replacing an existing file requires GNU coreutils at `/usr/bin/cp`.
+The setter asks [GNU cp](https://www.gnu.org/s/coreutils/manual/coreutils.pdf#page=122)
+to copy permissions and ownership to the temporary file. It checks the exit
+status, owner, group and mode before replacing the original. Failure stops
+the update. Extended ACL preservation depends on the utility and filesystem.
+The setter does not independently compare individual ACL entries.
+
 In 2.4.0 a partial edit with `-WhatIf -PassThru` can return unsaved values.
 
 ## RELATED LINKS

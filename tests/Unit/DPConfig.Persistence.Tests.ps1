@@ -210,6 +210,82 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
     }
 
+    It 'keeps caller error handling and ignores defaults that redirect the file read' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        [IO.File]::WriteAllText($File, '{"ShowLogo":false}')
+        $PSDefaultParameterValues = @{
+            'Get-Content:Delimiter' = '|'
+            'Get-DPConfig:ErrorAction' = 'Stop'
+        }
+        (Get-DPConfig).ShowLogo | Should -BeFalse
+        [IO.File]::WriteAllText($File, '{invalid')
+        { Get-DPConfig } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig'
+    }
+
+    It 'keeps bound preferences and preview behavior while isolating the writer' {
+        $PSDefaultParameterValues = @{
+            'Set-DPConfig:ShowLogo' = $false
+            'Set-DPConfig:WhatIf' = $true
+            'Set-Content:AsByteStream' = $true
+        }
+        @(Set-DPConfig -Reset -PassThru) | Should -HaveCount 0
+        $Directory | Should -Not -Exist
+        $Result = Set-DPConfig -Reset -WhatIf:$false -PassThru
+        $Result.ShowLogo | Should -BeFalse
+        (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+    }
+
+    if ($IsWindows) {
+        It 'rejects invalid primary data even if the default alternate stream is valid' {
+            $null = New-Item -Path $Directory -ItemType Directory
+            [IO.File]::WriteAllText($File, '{invalid')
+            Set-Content -LiteralPath $File -Stream 'alternate' -Value '{"ShowLogo":true}'
+            $PSDefaultParameterValues = @{ 'Get-Content:Stream' = 'alternate' }
+            { Get-DPConfig -ErrorAction Stop } | Should -Throw -ErrorId 'DPConfigReadFailed,Get-DPConfig'
+            { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+            [IO.File]::ReadAllText($File) | Should -BeExactly '{invalid'
+        }
+
+        It 'saves to the primary file stream despite an alternate stream default' {
+            $PSDefaultParameterValues = @{ 'Set-Content:Stream' = 'alternate' }
+            $Result = Set-DPConfig -ShowLogo $false -PassThru
+            $Result.ShowLogo | Should -BeFalse
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+    }
+
+    # Python is only a fixture for exercising POSIX ACLs on Linux filesystems that expose them.
+    if ($IsLinux -and [IO.File]::Exists('/usr/bin/python3')) {
+        It 'preserves a named ACL without granting access to the owning group' {
+            $null = New-Item -Path $Directory -ItemType Directory
+            [IO.File]::WriteAllText($File, '{"ShowLogo":true}')
+            $Fixture = '
+import errno, os, struct, sys
+name = "system.posix_acl_access"
+entries = [(1,6,0xffffffff), (2,4,65534), (4,0,0xffffffff), (16,4,0xffffffff), (32,0,0xffffffff)]
+acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+if sys.argv[2] == "create":
+    try:
+        os.setxattr(sys.argv[1], name, acl)
+    except OSError as error:
+        if error.errno == errno.ENOTSUP:
+            sys.exit(77)
+        raise
+sys.exit(0 if os.getxattr(sys.argv[1], name) == acl else 1)
+'
+            & '/usr/bin/python3' -I -S -c $Fixture $File create
+            if ($LASTEXITCODE -eq 77) {
+                Set-ItResult -Skipped -Because 'TestDrive does not support POSIX ACLs.'
+                return
+            }
+            $LASTEXITCODE | Should -Be 0
+            Set-DPConfig -ShowLogo $false
+            & '/usr/bin/python3' -I -S -c $Fixture $File verify
+            $LASTEXITCODE | Should -Be 0
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+        }
+    }
+
     if (-not $IsWindows) {
         It 'retains existing Unix file permissions after a successful replacement' {
             Set-DPConfig -Reset

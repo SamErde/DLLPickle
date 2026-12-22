@@ -9,6 +9,7 @@
     unknown JSON values. It stops if the existing file cannot be read or validated.
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
     Saves use a temporary file in the same directory and refuse to replace a symbolic link.
+    Linux replacements require GNU cp at /usr/bin/cp to preserve permissions and ownership.
 
     Use -WhatIf to preview the operation. Previewing or declining confirmation saves nothing
     and returns no configuration. A successful write is silent unless you request output.
@@ -223,9 +224,23 @@
                     PassThru    = $false
                     ErrorAction = 'Stop'
                 }
+                # Do not let an inherited stream default redirect the staged JSON.
+                $PSDefaultParameterValues = @{ Disabled = $true }
                 $null = Set-Content @WriteOptions
                 if ($Destination.Exists) {
-                    if (-not $IsWindows) {
+                    if ($IsLinux) {
+                        # Preserve access ACLs as well as the mode, whose group bits can be an ACL mask.
+                        $Original = (Get-Item -LiteralPath $ConfigFile -Force -ErrorAction Stop).UnixStat
+                        $null = & '/usr/bin/cp' '--attributes-only' '--preserve=mode,ownership' '--' $ConfigFile $TempPath 2>&1
+                        if (-not $? -or $LASTEXITCODE -ne 0) {
+                            throw 'Could not preserve permissions with /usr/bin/cp. Check GNU coreutils and file ownership.'
+                        }
+                        $Staged = (Get-Item -LiteralPath $TempPath -Force -ErrorAction Stop).UnixStat
+                        if ($null -eq $Original -or $null -eq $Staged -or $Original.UserId -ne $Staged.UserId -or
+                            $Original.GroupId -ne $Staged.GroupId -or $Original.Mode -ne $Staged.Mode) {
+                            throw 'Staged file owner, group or permissions differ from the original.'
+                        }
+                    } elseif (-not $IsWindows) {
                         [IO.File]::SetUnixFileMode($TempPath, $Destination.UnixFileMode)
                     }
                     [IO.File]::Replace($TempPath, $ConfigFile, [NullString]::Value)
