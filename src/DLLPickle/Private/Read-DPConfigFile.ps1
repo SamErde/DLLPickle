@@ -7,13 +7,25 @@ function Read-DPConfigFile {
 
     $Settings = Get-DPDefaultConfig
     try {
-        # Do not silently replace undecodable bytes in settings we must preserve.
-        $Encoding = [System.Text.UTF8Encoding]::new($true, $true)
-        $RawContent = Get-Content -LiteralPath $LiteralPath -Raw -Encoding $Encoding -ErrorAction Stop
+        [byte[]]$Bytes = Get-Content -LiteralPath $LiteralPath -Raw -AsByteStream -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] {
         Write-Verbose "No configuration file found at '$LiteralPath'. Returning defaults."
         return $Settings
     }
+
+    # Get-Content's automatic BOM detection can silently replace undecodable bytes.
+    # Match longer preambles first because UTF-32LE starts with the UTF-16LE marker.
+    $Prefix = [BitConverter]::ToString($Bytes, 0, [Math]::Min(4, $Bytes.Length))
+    $Encoding = switch -Wildcard ($Prefix) {
+        'FF-FE-00-00' { [Text.UTF32Encoding]::new($false, $true, $true); break }
+        '00-00-FE-FF' { [Text.UTF32Encoding]::new($true, $true, $true); break }
+        'FF-FE*'      { [Text.UnicodeEncoding]::new($false, $true, $true); break }
+        'FE-FF*'      { [Text.UnicodeEncoding]::new($true, $true, $true); break }
+        'EF-BB-BF*'   { [Text.UTF8Encoding]::new($true, $true); break }
+        default       { [Text.UTF8Encoding]::new($false, $true) }
+    }
+    $Offset = $Encoding.GetPreamble().Length
+    $RawContent = $Encoding.GetString($Bytes, $Offset, $Bytes.Length - $Offset)
 
     # Inspect JSON kinds before conversion. ConvertFrom-Json can unwrap arrays
     # and convert date-like strings to DateTime on supported PowerShell versions.

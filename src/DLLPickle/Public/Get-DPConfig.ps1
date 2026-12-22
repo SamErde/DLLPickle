@@ -28,7 +28,10 @@
     param()
 
     process {
-        $AppData = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::ApplicationData)
+        $AppData = [System.Environment]::GetFolderPath(
+            [System.Environment+SpecialFolder]::ApplicationData,
+            [System.Environment+SpecialFolderOption]::DoNotVerify
+        )
         $ConfigDir = Join-Path -Path $AppData -ChildPath 'DLLPickle'
         $ConfigFile = Join-Path -Path $ConfigDir -ChildPath 'config.json'
 

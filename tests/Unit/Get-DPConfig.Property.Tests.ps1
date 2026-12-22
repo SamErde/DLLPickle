@@ -13,7 +13,7 @@ BeforeAll {
     $FixturePath = Join-Path $TestDrive 'config.json'
     # Redirect only file access. Parsing and validation execute the production code.
     Mock Test-Path { $true }
-    Mock Get-Content { [System.IO.File]::ReadAllText($FixturePath) }
+    Mock Get-Content { [System.IO.File]::ReadAllBytes($FixturePath) }
 }
 
 Describe 'Configuration contract regressions' -Tag 'Unit' {

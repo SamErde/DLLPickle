@@ -8,6 +8,7 @@
     Supply at least one preference or -Reset. A partial update preserves other preferences and
     unknown JSON values. It stops if the existing file cannot be read or validated.
     A missing file starts with factory defaults. Use -Reset to replace damaged preferences.
+    Saves use a temporary file in the same directory and refuse to replace a symbolic link.
 
     Use -WhatIf to preview the operation. Previewing or declining confirmation saves nothing
     and returns no configuration. A successful write is silent unless you request output.
@@ -115,7 +116,10 @@
         }
 
         # Define configuration paths using .NET for cross-platform compatibility
-        $AppData = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::ApplicationData)
+        $AppData = [System.Environment]::GetFolderPath(
+            [System.Environment+SpecialFolder]::ApplicationData,
+            [System.Environment+SpecialFolderOption]::DoNotVerify
+        )
         $ConfigDir = Join-Path -Path $AppData -ChildPath 'DLLPickle'
         $ConfigFile = Join-Path -Path $ConfigDir -ChildPath 'config.json'
 
@@ -191,21 +195,47 @@
 
         # Write configuration to disk with error handling
         try {
-            $JsonContent = ConvertTo-Json -InputObject $CurrentSettings -Compress -ErrorAction Stop
+            $JsonContent = ConvertTo-Json -InputObject $CurrentSettings -AsArray:$false -Depth 2 -Compress -ErrorAction Stop
             if ($UnknownProperties.Count) {
                 $JsonContent = $JsonContent.Insert($JsonContent.Length - 1, ',' + ($UnknownProperties -join ','))
             }
-            $WriteOptions = @{
-                LiteralPath = $ConfigFile
-                Value       = $JsonContent
-                Encoding    = 'utf8NoBOM'
-                Force       = $true
-                Confirm     = $false
-                WhatIf      = $false
-                PassThru    = $false
-                ErrorAction = 'Stop'
+            # Reserve a private sibling so a failed or partial write leaves the original intact.
+            $Destination = [IO.FileInfo]::new($ConfigFile)
+            if ($null -ne $Destination.LinkTarget) {
+                throw 'Cannot replace a configuration file that is a symbolic link.'
             }
-            $null = Set-Content @WriteOptions
+            $TempPath = [IO.Path]::Combine($ConfigDir, [IO.Path]::GetRandomFileName())
+            $Options = [IO.FileStreamOptions]::new()
+            $Options.Mode = [IO.FileMode]::CreateNew
+            $Options.Access = [IO.FileAccess]::Write
+            if (-not $IsWindows) {
+                $Options.UnixCreateMode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
+            }
+            $Stream = [IO.File]::Open($TempPath, $Options)
+            try {
+                $Stream.Dispose()
+                $WriteOptions = @{
+                    LiteralPath = $TempPath
+                    Value       = $JsonContent
+                    Encoding    = 'utf8NoBOM'
+                    Confirm     = $false
+                    WhatIf      = $false
+                    PassThru    = $false
+                    ErrorAction = 'Stop'
+                }
+                $null = Set-Content @WriteOptions
+                if ($Destination.Exists) {
+                    if (-not $IsWindows) {
+                        [IO.File]::SetUnixFileMode($TempPath, $Destination.UnixFileMode)
+                    }
+                    [IO.File]::Replace($TempPath, $ConfigFile, [NullString]::Value)
+                } else {
+                    [IO.File]::Move($TempPath, $ConfigFile)
+                }
+            } catch {
+                [IO.File]::Delete($TempPath)
+                throw
+            }
             Write-Verbose "Configuration saved to '$ConfigFile'."
         } catch {
             $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(

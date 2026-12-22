@@ -3,10 +3,15 @@
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Set-DPConfig.ps1')))
-    Mock Join-Path { "$TestDrive/preferences" } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
 }
 
 Describe 'Set-DPConfig' -Tag 'Unit' {
+    BeforeEach {
+        $PreferenceDir = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $null = [IO.Directory]::CreateDirectory($PreferenceDir)
+        Mock Join-Path { $PreferenceDir } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
+    }
+
     Context 'Parameter metadata' {
         It 'Exposes expected parameters' {
             $Command = Get-Command -Name Set-DPConfig
@@ -67,7 +72,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
                 $true
             }
             Mock -CommandName Get-Content -MockWith {
-                '{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}'
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}')
             }
             Mock -CommandName Set-Content -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
@@ -96,7 +101,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
                 [void]$PathType
                 $true
             }
-            Mock -CommandName Get-Content -MockWith { '{invalid json}' }
+            Mock -CommandName Get-Content -MockWith { [Text.Encoding]::UTF8.GetBytes('{invalid json}') }
             Mock -CommandName ConvertFrom-Json -MockWith { throw 'Invalid JSON' }
             Mock -CommandName Set-Content -MockWith {}
             Mock -CommandName Write-Host -MockWith {}

@@ -230,7 +230,9 @@ On unreleased main, reset and partial updates both honor `-WhatIf` and
 `-Confirm` before creating a directory or writing. Previewing or declining
 returns no object or success message. Successful writes are silent by default.
 Use `-Verbose` for feedback or `-PassThru` for one saved object. Directory
-and write failures terminate without a success object.
+and write failures terminate without a success object. The writer saves a
+temporary file in the same directory before replacing the original. It refuses
+to replace a symbolic link at the configuration file path. Use a regular file.
 
 In 2.4.0 a partial edit with `-WhatIf -PassThru` can return unsaved values.
 

@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
     . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     $Source = Join-Path $PSScriptRoot '../../src/DLLPickle'
@@ -163,5 +163,93 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         } | Should -Throw -ErrorId $ErrorId
         $Output.Count | Should -Be 0
         $File | Should -Not -Exist
+    }
+
+    It 'refuses malformed UTF-16 without rewriting a future field' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        $Bytes = [Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes('{"future":"X"}')
+        $Bytes[25] = 216 # Unpaired high surrogate in place of X.
+        [IO.File]::WriteAllBytes($File, $Bytes)
+        { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+        [IO.File]::ReadAllBytes($File) | Should -Be $Bytes
+    }
+
+    It 'preserves readable UTF-8, UTF-16 and UTF-32 files with byte-order marks' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        foreach ($CodePage in 65001, 1200, 1201, 12000, 12001) {
+            $Encoding = [Text.Encoding]::GetEncoding($CodePage)
+            [IO.File]::WriteAllText($File, '{"ShowLogo":false,"Future":"café"}', $Encoding)
+            Set-DPConfig -CheckForUpdates $false
+            (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+            ([IO.File]::ReadAllText($File) | ConvertFrom-Json).Future | Should -BeExactly 'café'
+        }
+    }
+
+    It 'saves an object and an array of names despite conflicting JSON defaults' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        [IO.File]::WriteAllText($File, '{"Future":{"value":5},"SkipLibraries":["a.dll","b.dll"]}')
+        $PSDefaultParameterValues = @{
+            'ConvertTo-Json:AsArray' = $true
+            'ConvertTo-Json:Depth' = 0
+        }
+        Set-DPConfig -ShowLogo $false
+        (Get-DPConfig -ErrorAction Stop).SkipLibraries | Should -Be @('a.dll', 'b.dll')
+        ([IO.File]::ReadAllText($File) | ConvertFrom-Json).Future.value | Should -Be 5
+    }
+
+    It 'keeps the original bytes and leaves no staging file after a partial write fails' {
+        $null = New-Item -Path $Directory -ItemType Directory
+        $Original = [Text.Encoding]::UTF8.GetBytes('{"Future":{"status":true}}')
+        [IO.File]::WriteAllBytes($File, $Original)
+        Mock Set-Content {
+            [IO.File]::WriteAllText($LiteralPath, 'partial')
+            throw 'Disk full'
+        }
+        { Set-DPConfig -ShowLogo $false -PassThru } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+        [IO.File]::ReadAllBytes($File) | Should -Be $Original
+        [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+    }
+
+    if (-not $IsWindows) {
+        It 'retains existing Unix file permissions after a successful replacement' {
+            Set-DPConfig -Reset
+            $Mode = [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::GroupRead
+            [IO.File]::SetUnixFileMode($File, $Mode)
+            Set-DPConfig -ShowLogo $false
+            [IO.File]::GetUnixFileMode($File) | Should -Be $Mode
+            [IO.Directory]::GetFileSystemEntries($Directory) | Should -Be @($File)
+        }
+
+        It 'refuses to replace a symbolic link or write through it' {
+            $null = New-Item -Path $Directory -ItemType Directory
+            $Target = Join-Path $Directory 'linked.json'
+            [IO.File]::WriteAllText($Target, '{"ShowLogo":true}')
+            $null = [IO.File]::CreateSymbolicLink($File, $Target)
+            { Set-DPConfig -ShowLogo $false } | Should -Throw -ErrorId 'DPConfigWriteFailed,Set-DPConfig'
+            ([IO.FileInfo]::new($File)).LinkTarget | Should -BeExactly $Target
+            [IO.File]::ReadAllText($Target) | Should -BeExactly '{"ShowLogo":true}'
+            [IO.Directory]::GetFileSystemEntries($Directory) | Should -HaveCount 2
+        }
+    }
+}
+
+if ($IsLinux) {
+    Describe 'Preferences on a fresh Linux account' -Tag Unit {
+        It 'returns defaults and waits for approval before creating the application data path' {
+            $Previous = $env:XDG_CONFIG_HOME
+            try {
+                $AppData = Join-Path $TestDrive 'missing-appdata'
+                $env:XDG_CONFIG_HOME = $AppData
+                [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify') | Should -BeExactly $AppData
+                (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+                Set-DPConfig -ShowLogo $false -WhatIf
+                $AppData | Should -Not -Exist
+                Set-DPConfig -ShowLogo $false
+                "$AppData/DLLPickle/config.json" | Should -Exist
+                (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
+            } finally {
+                $env:XDG_CONFIG_HOME = $Previous
+            }
+        }
     }
 }

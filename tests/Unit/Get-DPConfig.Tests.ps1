@@ -26,7 +26,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $true }
             Mock -CommandName Get-Content -MockWith {
-                '{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}'
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}')
             }
         }
 
@@ -43,7 +43,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
     Context 'When configuration JSON is invalid' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $true }
-            Mock -CommandName Get-Content -MockWith { '{invalid json}' }
+            Mock -CommandName Get-Content -MockWith { [Text.Encoding]::UTF8.GetBytes('{invalid json}') }
             Mock -CommandName ConvertFrom-Json -MockWith { throw 'Invalid JSON' }
         }
 
