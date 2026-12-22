@@ -1,7 +1,13 @@
 BeforeAll {
     $Manifest = (Resolve-Path "$PSScriptRoot/../../src/DLLPickle/DLLPickle.psd1").Path
-    Mock Invoke-RestMethod { throw 'Offline test' }
-    Import-Module $Manifest -Force -ErrorAction Stop
+    # The import-time update check stops before HTTP when no installed copy is discoverable.
+    $OriginalPath = $env:PSModulePath
+    try {
+        $env:PSModulePath = $TestDrive
+        Import-Module $Manifest -Force -ErrorAction Stop
+    } finally {
+        $env:PSModulePath = $OriginalPath
+    }
 
     function Initialize-TestInstallation {
         param($Root, $Name, $Version = '1.0.0')
@@ -18,13 +24,27 @@ BeforeAll {
 
         $Class = 'Fixture' + [guid]::NewGuid().ToString('N')
         $null = [IO.Directory]::CreateDirectory($Base)
-        Add-Type -OutputAssembly "$Base/Microsoft.Identity.Client.dll" -TypeDefinition @"
+        $Source = @"
 using System.Reflection;
 [assembly: AssemblyVersion("1.2.3.4")]
 [assembly: AssemblyFileVersion("$Version")]
 [assembly: AssemblyInformationalVersion("9.8.7.6")]
 public class $Class {}
 "@
+        # Windows reads a Win32 version resource. Add-Type alone emits only the managed attributes.
+        $Tree = [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree]::ParseText($Source)
+        $Core = [Microsoft.CodeAnalysis.MetadataReference]::CreateFromFile([object].Assembly.Location)
+        $Options = [Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions]::new([Microsoft.CodeAnalysis.OutputKind]::DynamicallyLinkedLibrary)
+        $Compilation = [Microsoft.CodeAnalysis.CSharp.CSharpCompilation]::Create($Class, [Microsoft.CodeAnalysis.SyntaxTree[]]@($Tree), [Microsoft.CodeAnalysis.MetadataReference[]]@($Core), $Options)
+        $Resources = $Compilation.CreateDefaultWin32Resources($true, $true, $null, $null)
+        $File = [IO.File]::Create("$Base/Microsoft.Identity.Client.dll")
+        try {
+            $Result = $Compilation.Emit($File, $null, $null, $Resources, $null, $null, [Threading.CancellationToken]::None)
+            if (!$Result.Success) { throw ($Result.Diagnostics -join [Environment]::NewLine) }
+        } finally {
+            $File.Dispose()
+            $Resources.Dispose()
+        }
     }
 
     $First = Join-Path $TestDrive first
@@ -268,5 +288,15 @@ Describe 'Module discovery' {
         $Candidates.Count | Should -Be 1
         $Candidates[0].ModuleBase | Should -BeExactly $Alpha
         $Problems.Count | Should -Be 2
+    }
+
+    It 'reports an explicitly null Name like the equivalent array and distinguishes omitted input' {
+        $Pair = [pscustomobject]@{ Name = $null }, [pscustomobject]@{ Name = 'DPMissing' }
+        Get-ModulesWithVersionSortedIdentityClient -Name $Pair.Name -ErrorAction SilentlyContinue -ErrorVariable DirectErrors
+        $Pair | Get-ModulesWithVersionSortedIdentityClient -ErrorAction SilentlyContinue -ErrorVariable PipelineErrors
+        $DirectErrors.Count | Should -Be 2
+        $PipelineErrors.Count | Should -Be 2
+        { $Pair | Get-ModulesWithVersionSortedIdentityClient -ErrorAction Stop } | Should -Throw '*literal module name*'
+        { Get-ModulesWithVersionSortedIdentityClient -ErrorAction Stop } | Should -Not -Throw
     }
 }

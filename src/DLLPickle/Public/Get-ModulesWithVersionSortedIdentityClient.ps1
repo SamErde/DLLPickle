@@ -40,8 +40,8 @@ function Get-ModulesWithVersionSortedIdentityClient {
     } # end begin block
 
     process {
-        if ($null -ne $Name) {
-            $Names.AddRange($Name)
+        if ($PSBoundParameters.ContainsKey('Name')) {
+            $Names.AddRange(($Name ?? [string[]]@('')))
         }
     }
 
