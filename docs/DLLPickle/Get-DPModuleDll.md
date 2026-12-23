@@ -90,7 +90,8 @@ System.Management.Automation.PSModuleInfo
 
 One row per distinct matching path, excluding linked files and directory links.
 If installations overlap, the closest selected module directory takes
-precedence. Ties use the first module name in ordinal order.
+precedence. Ties use module name, then full path in ordinal order. If both
+match, the highest supplied module version wins.
 Rows sort by descending numeric file version with unknown versions last, then by
 module name and full path in ordinal order.
 

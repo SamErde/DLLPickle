@@ -1057,4 +1057,39 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
             $Loop.Delete()
         }
     }
+
+    It 'prefers the highest supplied version for the same installation in either order' {
+        $Base = [IO.Directory]::CreateDirectory("$First/DPVersionTie").FullName
+        # Some hosts return the manifest twice with -All. Select the script
+        # before adding its manifest so the records describe distinct files.
+        $ScriptPath = [IO.Path]::Combine($Base, 'DPVersionTie.psm1')
+        $ManifestPath = [IO.Path]::Combine($Base, 'DPVersionTie.psd1')
+        Set-Content -LiteralPath $ScriptPath -Value "throw 'Must not import DPVersionTie'"
+        $ScriptInfo = Get-Module -ListAvailable -Name $ScriptPath
+        Set-Content -LiteralPath $ManifestPath -Value "@{ ModuleVersion = '3.4.5'; RootModule = 'DPVersionTie.psm1'; FunctionsToExport = @() }"
+        $ManifestInfo = Get-Module -ListAvailable -Name $ManifestPath
+        Initialize-TestLibrary "$Base/a" '2.0.0.0'
+        Initialize-TestLibrary "$Base/z" '9.0.0.0'
+        $ScriptInfo | Should -BeOfType [System.Management.Automation.PSModuleInfo]
+        $ManifestInfo | Should -BeOfType [System.Management.Automation.PSModuleInfo]
+        $ScriptInfo.Path | Should -BeExactly $ScriptPath
+        $ManifestInfo.Path | Should -BeExactly $ManifestPath
+        $ManifestInfo.ModuleBase | Should -BeExactly $Base
+        $ScriptInfo.ModuleBase | Should -BeExactly $Base
+        $ManifestInfo.Version | Should -Be ([version]'3.4.5')
+        $ScriptInfo.Version | Should -Be ([version]'0.0')
+
+        $Name = 'Microsoft.Identity.Client.dll'
+        $Alone = @($ScriptInfo | Get-DPModuleDll -FileName $Name -ErrorAction Stop)
+        $Alone.ModuleVersion | Should -Be @([version]'0.0', [version]'0.0')
+        $Forward = @($ManifestInfo, $ScriptInfo | Get-DPModuleDll -FileName $Name -ErrorAction Stop)
+        $Reverse = @($ScriptInfo, $ManifestInfo | Get-DPModuleDll -FileName $Name -ErrorAction Stop)
+        foreach ($Rows in $Forward, $Reverse) {
+            $Rows.Count | Should -Be 2
+            $Rows.FullName | Should -BeExactly @([IO.Path]::Combine($Base, 'z', $Name), [IO.Path]::Combine($Base, 'a', $Name))
+            $Rows.FileVersion | Should -Be @([version]'9.0.0.0', [version]'2.0.0.0')
+            $Rows.ModuleVersion | Should -Be @([version]'3.4.5', [version]'3.4.5')
+        }
+        Get-Module DPVersionTie | Should -BeNullOrEmpty
+    }
 }

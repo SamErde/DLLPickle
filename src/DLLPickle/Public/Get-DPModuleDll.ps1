@@ -11,9 +11,10 @@ function Get-DPModuleDll {
     Searches skip linked files and directory links. On Unix only regular files are inspected.
     For a Unix path containing a literal backslash, the system test utility must be available
     at /usr/bin/test or /bin/test to verify the file type.
-    If selected installations overlap, the closest module base owns the file, then the first name
-    in ordinal order. An inaccessible assembly identity raises a read error and leaves the file visible
-    unless you use -ErrorAction Stop. A native DLL has no managed identity.
+    If selected installations overlap, the closest module base owns the file. Ties use module name,
+    then full path in ordinal order. If both match, the highest supplied module version wins.
+    An inaccessible assembly identity raises a read error and leaves the file visible unless you use
+    -ErrorAction Stop. A native DLL has no managed identity.
     File inventory cannot predict runtime binding, compatibility or a safe import order.
 
     .PARAMETER ModuleName
@@ -128,6 +129,7 @@ function Get-DPModuleDll {
                     $Order = $ModuleBase.Length.CompareTo($Previous.ModuleBase.Length)
                     if (!$Order) { $Order = [string]::CompareOrdinal($Previous.ModuleName, $Name) }
                     if (!$Order) { $Order = [string]::CompareOrdinal($Previous.FullName, $File.FullName) }
+                    if (!$Order) { $Order = $ModuleVersion.CompareTo($Previous.ModuleVersion) }
                     if ($Order -gt 0) {
                         $Previous.ModuleName = $Name
                         $Previous.ModuleVersion = $ModuleVersion
