@@ -67,8 +67,12 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
   Supply `-Path` for other module roots. Known roots help classify scope.
 - `Get-ModulesWithDependency` searches PSResourceGet file-list metadata.
 - `Get-ModuleImportCandidate` estimates which named module would import.
-- `Get-ModulesWithVersionSortedIdentityClient` compares MSAL versions in
-  candidates. Pass module names to both commands.
+- [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased) compares
+  individual copies of a named DLL within estimated candidates or exact
+  installations supplied through the pipeline.
+- `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release)
+  compares MSAL versions in
+  candidates. Its pipeline resolves names again.
 - `Test-DPLibraryConflict` checks known conflicts among loaded modules.
 
 See [Troubleshooting](Troubleshooting.md) for named and explicit-path examples.
@@ -171,14 +175,22 @@ private `AssemblyLoadContext` can resolve a consistent copy.
 
 ## Recommended Usage Pattern
 
-Run DLLPickle early in the session, before connecting to service modules:
+Use preload only for a workload you have tested. Start a fresh process and choose one
+of the following approaches. For [#343](Troubleshooting.md), skip both.
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 ```
 
-For the supported base profile, prefer:
+For ordered service imports on unreleased `main`, use the profile instead. It terminates
+before importing services when preload fails or returns no usable rows. Gallery 2.4.0
+can continue after failed rows. See [profile error handling](DLLPickle/Import-DPBaseProfile.md#description).
+Retry in a fresh process because loaded assemblies and native search path changes can remain.
 
 ```powershell
 Import-Module DLLPickle

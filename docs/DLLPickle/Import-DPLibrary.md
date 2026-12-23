@@ -26,7 +26,7 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
 ## DESCRIPTION
 
 **Correction to `Get-Help Import-DPLibrary -Full` in Gallery and GitHub
-2.4.0 and unreleased main.** Despite the help text, preload does not fetch
+2.4.0.** Despite the help text, preload does not fetch
 the latest dependencies or guarantee backward compatibility or freedom from
 version conflicts. It attempts only eligible files in the local bundle.
 
@@ -39,11 +39,15 @@ Gallery and GitHub 2.4.0 use only `bin/net8.0`. Unreleased `main` selects `net8.
 respectively. It rejects mismatches and unknown lines including 7.7. See
 [recovery steps](../Troubleshooting.md) before reinstalling.
 
+On unreleased main, a configuration read or validation failure stops preload
+before loading any libraries. See [configuration recovery](../Troubleshooting.md#configuration-recovery).
+
 The loader excludes native runtime files and configured `SkipLibraries`
 from the managed DLL list. Main also filters files designated as host-provided
 for the platform. Skipped files have no result row. The loader orders files
 by local dependency metadata, appends unresolved entries alphabetically and
-retries some load failures.
+allows five total attempts for type load failures. If `SkipLibraries` excludes
+every eligible file, adjust the setting before retrying.
 
 ## EXAMPLES
 
@@ -133,13 +137,25 @@ Preload result rows include the following fields.
 - DLLName: The name of the DLL file
 - AssemblyName: The assembly name
 - AssemblyVersion: The reported assembly version, which can be null on failure
-- Status: Import status (Imported, Already Loaded, or Failed)
-- Error: Error message if the import failed
+- Status: See the outcomes below
+- Error: Failure message, if any
 
-`Already Loaded` can mean the runtime provides a matching assembly.
-Neither that status nor `Imported` proves a later module will use the
-bundled copy or that all types will work. Some modules load private copies.
-Run incompatible modules in separate PowerShell processes.
+On unreleased `main`, `Path` is the selected bundle file. The loaded assembly may
+come from another location. `LoadContext` reports the observed default context.
+`AttemptCount` counts explicit loader calls. Inspect `ErrorId` and `LoaderExceptions`
+on failed rows even when you omit `-ShowLoaderExceptions`.
+
+| Status | Meaning on unreleased main |
+| --- | --- |
+| Already Loaded | A compatible assembly was in the default context at entry. |
+| Imported | It appeared there during this call. An indirect load can have zero attempts. |
+| Runtime Provided | DLLPickle selected a compatible runtime file without observing a load. |
+| Failed | Preload failed for this file. Inspect the error and loader exceptions. |
+
+For the next major version, add `Runtime Provided` to any list of accepted statuses.
+Gallery 2.4.0 can report this case as `Already Loaded`. A successful result cannot
+guarantee usable types or prevent a later conflict. See [profile errors](Import-DPBaseProfile.md#description)
+for the separate behavior of ordered service imports. Retry in a new process.
 
 ## NOTES
 

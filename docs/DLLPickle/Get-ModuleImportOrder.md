@@ -25,13 +25,22 @@ Get-ModuleImportOrder [[-Name] <String[]>] [-ProgressAction <ActionPreference>] 
 
 This command is no longer part of the exported DLLPickle command set.
 
+On unreleased main, use [Get-DPModuleDll](Get-DPModuleDll.md) to inspect
+individual files.
+The historical replacement below is deprecated in the next release.
+
 Use `Get-ModulesWithVersionSortedIdentityClient` to evaluate modules by packaged
-`Microsoft.Identity.Client.dll` version. Use `Get-ModuleImportCandidate` when
-you need to determine the effective module selected by import resolution.
+`Microsoft.Identity.Client.dll` file version. This comparison cannot establish a safe
+import order. Use `Get-ModuleImportCandidate` to estimate which installation
+PowerShell might select.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
+
+This example targets unreleased main. In 2.4.0 first verify that every name
+has a valid candidate folder to avoid searching the current directory.
+See the [MSAL comparison guidance](Get-ModulesWithVersionSortedIdentityClient.md).
 
 ```powershell
 Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
@@ -41,10 +50,11 @@ Returns modules ordered by packaged `Microsoft.Identity.Client.dll` version.
 
 ## PARAMETERS
 
+These parameters describe the archived command only.
+
 ### -Name
 
-A list of module names to evaluate for proper import order.
-Wildcards are allowed.
+Module names accepted by the archived command.
 
 ```yaml
 Type: String[]
@@ -91,6 +101,8 @@ Historical output details are retained for reference only.
 This page is intentionally retained to avoid breaking older external links.
 
 ## RELATED LINKS
+
+[Get-DPModuleDll](Get-DPModuleDll.md)
 
 [Get-ModulesWithVersionSortedIdentityClient](Get-ModulesWithVersionSortedIdentityClient.md)
 

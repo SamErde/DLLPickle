@@ -8,7 +8,8 @@ summary: Prepare DLL Pickle for offline security analysis.
 From the repository root on a Linux x64 Docker host:
 
 ```sh
-docker build --pull --no-cache -f .oss-scanner/Dockerfile -t dllpickle-oss-scanner .
+docker build --pull --no-cache -f .oss-scanner/Dockerfile \
+  -t dllpickle-oss-scanner .
 docker run --rm --network none --cpus 2 --memory 8g \
   dllpickle-oss-scanner pwsh -NoLogo -NoProfile -NonInteractive \
   -File .oss-scanner/test.ps1
@@ -19,23 +20,25 @@ The second command rebuilds and tests in a new container with no networking
 and no host files mounted. A successful image build alone is not offline
 test evidence.
 
-The scanner runs on Ubuntu 26.04 LTS (Resolute), the Ubuntu variant Microsoft
-publishes for SDK 11. CI installs the SDK selected by `global.json`. This tooling
-change keeps the PowerShell profiles and net8.0, net9.0 and net10.0 payloads.
-The build caches the reference packs and removes the build project's bin and
-obj directories so the first offline run must restore and compile again.
+The scanner uses .NET SDK 11.0.101 on Ubuntu 26.04 LTS (Resolute). The
+PowerShell profiles and net8.0, net9.0 and net10.0 targets are unchanged.
+The build caches the reference packs and removes the build project's
+`bin` and `obj` directories so the first offline run must restore and compile
+again.
 
 The image uses `global.json`, `build/build-tool-versions.json`, and
 `build/powershell-test-matrix.json`. Update the SDK image tag and digest
-when `global.json` changes; setup rejects a mismatch. Runtime archives use the
-matrix checksums and the existing stock-PowerShell provisioner. Each runtime has
-its own fresh processes and explicit module path.
+when `global.json` changes. CI reads the SDK from that file and scanner setup
+rejects a mismatch. Runtime archives use the matrix checksums and the existing
+stock-PowerShell provisioner. Each runtime has its own fresh processes and
+explicit module path.
 
 The Dockerfile also pins its direct OS package versions. Review those pins with
-base-image updates. Refresh signed indexes with `apt-get update --error-on=any` and
-check all seven versions with `apt-cache policy`. Index errors or unavailable
+base-image updates. In a disposable Linux x64 container from the pinned image,
+run `apt-get update --error-on=any` and inspect `apt-cache policy` for each
+direct dependency before a cold build. Index errors and unavailable exact
 versions fail the build. Dependency feeds and transitive OS packages remain
-external inputs, so builds can still vary.
+external inputs, so these pins are not a claim of bit-for-bit reproducibility.
 
 Source is at `/src`; the built module is at `/src/module/DLLPickle`. Tools and
 runtimes live under `/opt/dllpickle`; the NuGet cache is `/opt/nuget/packages`.

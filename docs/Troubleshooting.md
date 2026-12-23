@@ -13,20 +13,87 @@ post_date: 2026-05-06
 
 ## Troubleshooting assembly conflicts
 
+**After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
+
+1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
+
+The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
+
+| What you see | What to do next |
+| --- | --- |
+| `WithBroker` method missing | Compare the Graph and Exchange versions and import order with [#156](https://github.com/SamErde/DLLPickle/issues/156#issuecomment-4180311015). This was an earlier broker error. |
+| `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
+| Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
+
 DLLPickle includes an issue reproduction test harness for collecting
 repeatable diagnostics when Microsoft service modules load conflicting
 assemblies. The default tests use synthetic modules and do not require service
 credentials, VS Code, Azure Automation, or PSGallery module installation.
 
-## Supported runtime (and Windows PowerShell 5.1)
+## Configuration recovery
 
-Both Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later to import. Import exposes commands and may check for updates. To preload, run `Import-DPLibrary` before importing service modules. Check for failed rows even when the command returns normally.
+On unreleased main, `DPConfigReadFailed` stops a partial update and prevents
+preload. The source module skips its automatic update lookup and keeps
+configuration commands available. Use `Get-DPConfig -ErrorAction Stop` to
+avoid mistaking fallback defaults for saved preferences.
 
-First identify both the installed copies and the one actually in use. In a fresh session import the intended module, then inspect its location.
+Back up `DLLPickle/config.json` under your roaming ApplicationData folder
+on Windows. On Linux and macOS the base directory is an absolute
+`$XDG_CONFIG_HOME`, or `$HOME/.config` for an unset, empty or relative value.
+Use an absolute path without backslashes on Unix. PowerShell can interpret a
+literal backslash as a separator and select a different profile. DLLPickle
+reports a read error and refuses to save through an ambiguous path.
+
+On macOS, Gallery 2.4.0 uses `~/Library/Application Support/DLLPickle/config.json`
+on .NET 8 and later. Without a valid override, unreleased main reads that
+file only if the new file is missing. A partial save writes the new file
+and leaves the old one intact. Repair an invalid file at the path reported
+by the read error, or use `-Reset` to start over at the new path.
+
+**Before importing on macOS with an absolute override**, check
+`$XDG_CONFIG_HOME/DLLPickle/config.json`. That profile ignores the legacy
+file, including its update opt-out and exclusions. To retain those settings,
+create the destination directories privately (mode `0700` for new directories)
+and copy the legacy file there with its permissions before the first import.
+If a destination file exists, back it up and reconcile the settings instead
+of overwriting it. Verify the saved preferences before preload.
+
+Use a trusted per-user directory that other users cannot modify or redirect.
+If a Windows audit policy applies explicit rules to this file, ask your
+administrator to handle changes. The setter can lose those rules on replacement.
+On Windows, check for named streams, attributes other than Normal or Archive,
+or ownership and access rules that the temporary file cannot match. To start
+over, first verify that a new file will meet your security requirements and
+move the original to a secure backup location that preserves its metadata.
+On Linux, replacing a file requires GNU `cp` at `/usr/bin/cp` or `/bin/cp`.
+If the file is unreadable, restore read access or move it to a secure backup
+location before retrying `-Reset`. On macOS, check for extended access rules
+on the file or inherited from the directory. The setter refuses to discard them.
+
+For example, preview a reset, then save it with both flags disabled.
 
 ```powershell
-Get-Module DLLPickle -ListAvailable | Select-Object Version, Path
-Get-Module DLLPickle | Select-Object Version, Path, ModuleBase
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -WhatIf
+Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false -PassThru
+Get-DPConfig -ErrorAction Stop | ConvertTo-Json
+```
+
+Reapply any required exclusions before preload. Use literal DLL filenames.
+See [Set-DPConfig](DLLPickle/Set-DPConfig.md) for the differences in 2.4.0.
+
+## Supported runtime (and Windows PowerShell 5.1)
+
+Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later. Import exposes commands and may check for updates. It doesn't preload the bundle.
+
+Outside the #343 retry, compare installed DLLPickle paths with any copy already loaded in the session you're investigating. The loaded list is empty if DLLPickle isn't imported.
+
+```powershell
+'Available copies'
+Get-Module DLLPickle -ListAvailable | Format-List Version, Path
+'Loaded copies'
+Get-Module DLLPickle | Format-List Version, Path, ModuleBase
 $PSVersionTable.PSVersion
 [Environment]::Version
 ```
@@ -36,13 +103,50 @@ $PSVersionTable.PSVersion
 
 ### Check module locations
 
-Run these commands from PowerShell Core with the named modules installed on `PSModulePath`. Candidates estimate what might import. Check actual loaded paths separately.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
 
 ```powershell
-Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
-Get-ModuleImportCandidate -Name 'Az.Accounts','ExchangeOnlineManagement'
-Get-Module -Name 'Az.Accounts','ExchangeOnlineManagement' | Select-Object Name, Version, Path
+Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop
+$names = 'Microsoft.Graph.Authentication', 'ExchangeOnlineManagement'
+'Available copies'
+Get-Module -ListAvailable -Name $names | Format-List Name, Version, Path
+'Estimated import candidates'
+Get-ModuleImportCandidate -Name $names | Format-List Name, Version, Scope, Path, ModuleBase
 ```
+
+**In 2.4.0, stop if any name lacks a candidate with a valid module folder.** Check `$env:PSModulePath` and the installed folders. Mixing found and missing modules in the next command can search your current directory and report an unrelated DLL. Pass the confirmed names together in an array to avoid duplicate or incomplete pipeline results.
+
+Once you've confirmed every candidate, compare the packaged files in the same inspection process.
+
+```powershell
+Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
+    Format-List Name, ModuleVersion, ModuleBase, DLLVersion
+```
+
+`ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
+
+**Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
+With the deprecated MSAL summary, an array or objects piped by `Name` produce
+one row per matching candidate with its highest usable numeric file version.
+For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
+Use `-ErrorAction Stop` if you need to stop at the first error.
+
+**Next release (unreleased).** To compare individual files, use
+[Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) in a separate session with the
+development module imported. Gallery 2.4.0 does not include it.
+
+```powershell
+$names = 'Az.Accounts', 'ExchangeOnlineManagement'
+Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll
+Get-Module -ListAvailable -Name Az.Accounts |
+    Get-DPModuleDll -FileName Azure.Core.dll |
+    Format-List *
+```
+
+The search skips linked files and directory links. Names select estimated
+candidates. Piped module objects preserve the exact installations you selected.
+Compare `RelativePath` and `FileVersion` for each copy. A blank version means
+the version was unavailable or could not be parsed.
 
 For a Windows PowerShell installation outside `PSModulePath`, supply an existing root directly. For example, on Windows check the current user's Documents folder.
 
@@ -53,7 +157,32 @@ if (Test-Path -LiteralPath $root -PathType Container) {
 }
 ```
 
-`Get-ModulesWithDependency` relies on PSResourceGet file-list metadata. `Test-DPLibraryConflict` checks loaded modules in the current session. Neither provides a complete disk inventory.
+`Get-ModulesWithDependency` relies on PSResourceGet and its installed file lists. If metadata is incomplete, check the module folders directly.
+
+**In the affected session**, outside the #343 retry, see what's already loaded. Substitute your module names as needed.
+
+```powershell
+Get-Module -Name Microsoft.Graph.Authentication, ExchangeOnlineManagement, Az.Storage |
+    Format-List Name, Version, Path
+```
+
+Compare these paths with the candidates. They identify loaded modules but cannot tell you which DLL a command used. Run `Test-DPLibraryConflict -Verbose` only if the copy of DLLPickle already loaded here exports it. Don't import anything just to trigger a warning.
+
+The default list in 2.4.0 and unreleased `main` covers only #174. It cannot rule out #343.
+
+- **A #174 conflict warning** means both Az.Storage and ExchangeOnlineManagement appear in the loaded module list. The check doesn't compare versions or reproduce the failure. For the documented OData error, separate the workloads.
+- **If the command returns no entries, compatibility is still unknown.** A module may be absent, the list may omit your case, or the file may be missing or fail to parse. Check verbose messages and the original error.
+
+### Optional preload commands
+
+Skip both commands for the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409). Preload can introduce a conflict. Reserve it for a workload that fails without preload, succeeds with it and passes the other checks for those exact versions. In a fresh `pwsh -NoProfile` process, before any service modules, import DLLPickle with `Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop`. If import succeeds, choose one option.
+
+- `Import-DPLibrary` attempts to load the bundled dependencies. Add `-ShowLoaderExceptions -Verbose` for details. Check the rows before importing service modules.
+- `Import-DPBaseProfile` calls `Import-DPLibrary` itself. By default it then imports ExchangeOnlineManagement, MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts in that order. **Version 2.4.0 can continue importing modules after a failed preload row.**
+
+**Breaking change on unreleased `main` for the next major version.** The profile stops before service imports on failed, empty or invalid preload results. Catch the terminating error and inspect the failed summary in `$_.TargetObject` for `DPBaseProfilePreloadFailed`. Setup exceptions pass through unchanged. To decide whether to accept partial results yourself, call `Import-DPLibrary` alone. Include `Runtime Provided` in success checks. It means an eligible runtime file was selected without an observed load.
+
+Check every result before connecting. On an error or any `Failed` row, stop and start a new process before retrying. Removing modules won't reset the loaded assemblies.
 
 ## Run the safe issue repro tests
 
@@ -129,31 +258,17 @@ if ($LASTEXITCODE -eq 0) {
 
 ### Issue #156: Graph Authentication and ExchangeOnlineManagement
 
-DLLPickle packages exact MSAL managed-family pins (`Microsoft.Identity.Client`
-and friends) for the supported base profile. The issue repro tests assert that
-the protected import path keeps the broker/MSAL line aligned to avoid
-`WithBroker` missing-method failures across mixed imports.
+**After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
 
-`Azure.Core` is intentionally not preloaded on any supported ALC-capable
-profile. The original `Azure.Core` preload (#183) was scoped to Windows
-PowerShell (net48), which 2.0 no longer supports. On the supported .NET runtimes, Graph, Exchange,
-and Teams resolve a compatible `Azure.Core` themselves, and preloading it breaks
-`Connect-AzAccount` (see the Az.Accounts note below).
+1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
 
-For sessions that need Exchange Online, Microsoft Teams, Microsoft Graph, and
-Az.Accounts imported together, use:
+The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
 
-```powershell
-Import-Module DLLPickle
-Import-DPBaseProfile
-```
+The earlier [#156 report](https://github.com/SamErde/DLLPickle/issues/156#issuecomment-4180311015) included `Method not found` for `WithBroker` on Windows PowerShell. For that symptom, record the host, module paths, versions and import order. Use PowerShell Core 7.4 or later for [inspection](#check-module-locations).
 
-This imports the validated base profile order:
-
-1. `ExchangeOnlineManagement`
-1. `MicrosoftTeams`
-1. `Microsoft.Graph.Authentication`
-1. `Az.Accounts`
+In #343 the error names `Microsoft.Identity.Client`. DLLPickle 2.4.0 preloads MSAL 4.84.1 while ExchangeOnlineManagement 3.11.1 requests 4.90.0. The [optional base profile](#optional-preload-commands) also preloads and would change the retry.
 
 ### Connect-AzAccount and the Azure.Core load context
 
@@ -181,22 +296,8 @@ assemblies or unload a resident copy.
 
 ### Issue #174: Az.Storage and ExchangeOnlineManagement OData
 
-Az.Storage (9.6.1) loads `Microsoft.OData.Core` 7.6.4 at import; ExchangeOnlineManagement
-(3.9.2) needs 7.22.0 for its `Get-EXO*` cmdlets. Both load into the **default**
-`AssemblyLoadContext` and are strong-named, so the two versions cannot coexist in one
-process. A 2026-06-01 runtime probe confirmed that **both import orders fail**:
+For [#174](https://github.com/SamErde/DLLPickle/issues/174), **run Az.Storage and ExchangeOnlineManagement (`Get-EXO*`) in separate PowerShell processes**. A separate runspace in the same process still shares the default assembly load context.
 
-- Az.Storage first, then `Get-EXO*` &rarr; fails (wants 7.22.0, but 7.6.4 is already loaded).
-- ExchangeOnlineManagement first, then `Import-Module Az.Storage` &rarr; fails (wants 7.6.4, but 7.22.0 is already loaded).
+The June 2026 probe found that Az.Storage 9.6.1 loaded `Microsoft.OData.Core` 7.6.4 and ExchangeOnlineManagement 3.9.2 needed 7.22.0 in that context. Both import orders failed. OData remains excluded from preload. Check the assembly name as well as the error code. This case can also produce `0x80131040`.
 
-DLLPickle cannot resolve this by preloading — preloading either version breaks the other
-module — so the OData assemblies stay on the block list. As of **2.2.0**, run
-`Test-DPLibraryConflict` to reliably check the current session and warn (with the reason and
-the workaround below) whenever both modules are loaded. `Import-DPLibrary` warns if the pair is
-already loaded when preloading finishes. It does not watch later assembly loads; run
-`Test-DPLibraryConflict` after subsequent module imports when you need to recheck the session.
-
-**Workaround:** run the Az.Storage and ExchangeOnlineManagement (`Get-EXO*`) work in separate
-PowerShell processes so each process has its own assembly load context. A separate runspace in
-the *same* process does **not** help (the conflict is process-wide). The safe repro tests keep
-this scenario visible but do not treat OData preloading as a supported fix.
+`Import-DPLibrary` can warn about a pair already present when it finishes. It doesn't watch later imports. After imports, [check the session](#check-module-locations) for a name match. The #174 warning alone can't tell you whether your versions will fail.

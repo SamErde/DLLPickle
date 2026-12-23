@@ -1,55 +1,53 @@
 ﻿function Import-DPLibrary {
     <#
     .SYNOPSIS
-    Import DLLPickle dependency libraries.
+    Preloads eligible dependencies from DLLPickle's local bundle.
 
     .DESCRIPTION
-    Import all relevant DLL files for the supported target framework.
-
-    The latest versions of all dependencies are automatically imported, providing
-    backwards compatibility and avoiding version conflicts.
-
-    This function implements dependency-aware loading with automatic retry logic. Some assemblies
-    have transitive dependencies that must be loaded first. The function will retry failed
-    assemblies up to 5 times to allow for dependency resolution.
-    The initial load order is derived from a local assembly dependency graph; if a complete graph
-    cannot be resolved, remaining assemblies are appended deterministically in alphabetical order.
+    Uses the PowerShell and CLR versions to select a framework directory. Excludes native
+    files, host-provided assemblies and SkipLibraries. Orders candidates by local
+    dependencies and appends unresolved entries alphabetically. This command does not
+    download newer libraries or guarantee that a later module can use the selected version.
 
     .PARAMETER ShowLoaderExceptions
-    Display detailed loader exception information when an assembly fails to load.
-    This is useful for diagnosing why specific types within an assembly cannot be loaded.
+    Show additional diagnostics for type load exceptions. The result retains available
+    loader exceptions regardless of this switch. Use -Verbose for first-attempt details.
 
     .PARAMETER SuppressLogo
-    Suppress the display of the module logo during execution.
+    Suppress the module logo.
 
     .INPUTS
-    None. This function does not accept pipeline input.
+    None.
 
     .EXAMPLE
-    Import-DPLibrary
+    $Rows = @(Import-DPLibrary -SuppressLogo -ErrorAction Stop)
+    $Rows | Where-Object Status -EQ Failed | Select-Object Path, Error, ErrorId, LoaderExceptions
 
-    Imports all dependency DLLs from the appropriate TFM directory.
+    Inspect the results before importing service modules. Invalid or unreadable settings,
+    an unsupported runtime or no eligible DLLs can stop setup.
+    A missing settings file uses defaults. Per-file failures still return rows.
 
     .EXAMPLE
-    Import-DPLibrary -ShowLoaderExceptions
+    Import-DPLibrary -ShowLoaderExceptions -Verbose
 
-    Imports DLLs and displays detailed diagnostic information for any failures.
+    Display first-attempt diagnostics and warnings for unresolved failures.
 
     .OUTPUTS
-    System.Management.Automation.PSCustomObject
+    DLLPickle.ImportDPLibraryResult
 
-    Returns information about each imported DLL.
+    Each selected file has a DLLName, Path, AssemblyName, AssemblyVersion, Status,
+    LoadContext, AttemptCount, Error, ErrorId and LoaderExceptions. Path identifies
+    the bundle candidate. LoadContext identifies the observed default context.
 
     .NOTES
-    A status of 'Imported' indicates the assembly file was successfully loaded by the runtime,
-    but this does not guarantee that all types within the assembly are usable. Some types may
-    remain unavailable due to unresolved transitive dependencies.
+    Already Loaded means a compatible assembly was present in the default context
+    at entry. Imported means it appeared there during this call, possibly indirectly.
+    Runtime Provided identifies a compatible runtime file without an observed load.
+    Failed means preload failed for this file, even with -ErrorAction Stop.
 
-    The function uses a retry strategy to handle transitive dependencies: on the first failed
-    load attempt, a verbose message is written instead of a warning. If the assembly loads
-    successfully on a retry (after dependencies are satisfied), the original verbose message
-    is suppressed. Warnings are shown for assemblies that still fail after all retry attempts,
-    and for non-retryable errors.
+    AttemptCount counts explicit load calls, including retries, and can be zero.
+    Type load failures allow five attempts total. A successful retry can leave a
+    verbose diagnostic from an earlier attempt. After failure retry in a fresh process.
     #>
 
     [CmdletBinding()]
@@ -61,7 +59,9 @@
         [switch]$SuppressLogo
     )
 
-    $Settings = Get-DPConfig
+    $DefaultContext = [System.Runtime.Loader.AssemblyLoadContext]::Default
+    $InitiallyLoaded = @($DefaultContext.Assemblies)
+    $Settings = Get-DPConfig -ErrorAction Stop
 
     if ($Settings.ShowLogo -and -not $SuppressLogo) {
         Show-DPLogo
@@ -169,6 +169,9 @@
     if ($SkipLibraries.Count -gt 0) {
         $OriginalCount = $DLLFiles.Count
         $DLLFiles = @($DLLFiles | Where-Object { $_.Name -notin $SkipLibraries })
+        if ($DLLFiles.Count -eq 0) {
+            throw 'SkipLibraries excluded every eligible DLL. Check Get-DPConfig and adjust the exclusions before retrying.'
+        }
         $SkippedByConfigCount = $OriginalCount - $DLLFiles.Count
 
         if ($SkippedByConfigCount -gt 0) {
@@ -186,11 +189,10 @@
     # assemblies allows dependencies to be satisfied from previous attempts.
     $DLLFileQueue = @($DLLFiles)
     $Results = [System.Collections.Generic.List[object]]::new()
-    $ResultDLLNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $MaxRetries = 5
+    $ResultPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $MaxAttempts = 5
     $RetryCount = 0
-    $LoadFailureDetailsByDLLName = @{}
-    $InitiallyLoadedAssemblyKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $LoadFailureDetailsByPath = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
 
     function ConvertTo-DPPublicKeyTokenText {
         param([byte[]]$PublicKeyToken)
@@ -232,9 +234,14 @@
         return $NamesMatch -and $CulturesMatch -and $TokensMatch -and $VersionsMatch
     }
 
-    foreach ($Loaded in [System.AppDomain]::CurrentDomain.GetAssemblies()) {
-        $LoadedName = $Loaded.GetName()
-        [void]$InitiallyLoadedAssemblyKeys.Add($LoadedName.FullName)
+    function Get-DPCompatibleAssembly {
+        param([System.Reflection.AssemblyName]$Requested)
+
+        foreach ($Assembly in $DefaultContext.Assemblies) {
+            if (Test-DPAssemblyIdentityCompatible -CandidateAssemblyName $Assembly.GetName() -RequestedAssemblyName $Requested -AllowNewerVersion) {
+                return $Assembly
+            }
+        }
     }
 
     $TrustedPlatformAssemblyPathByName = @{}
@@ -258,25 +265,21 @@
     $RecordFinalFailure = {
         param ($DLLFile)
 
-        if ($ResultDLLNames.Contains($DLLFile.Name)) {
+        if ($ResultPaths.Contains($DLLFile.FullName)) {
             return
         }
 
         $FilePath = $DLLFile.FullName
-        $FailureDetails = $LoadFailureDetailsByDLLName[$DLLFile.Name]
-        if ($FailureDetails) {
-            Write-Warning "Failed to import $($DLLFile.Name): $($FailureDetails.ErrorMessage)"
-            if ($ShowLoaderExceptions -and $FailureDetails.LoaderExceptions) {
-                Write-Warning "Loader Exceptions ($($FailureDetails.LoaderExceptions.Count) total):"
-                foreach ($LoaderException in $FailureDetails.LoaderExceptions | Select-Object -First 5) {
-                    Write-Warning "  - $($LoaderException.Message)"
-                }
-                if ($FailureDetails.LoaderExceptions.Count -gt 5) {
-                    Write-Warning "  ... and $($FailureDetails.LoaderExceptions.Count - 5) more exceptions"
-                }
+        $FailureDetails = $LoadFailureDetailsByPath[$FilePath]
+        Write-Warning "Failed to import $($DLLFile.Name): $($FailureDetails.ErrorMessage)"
+        if ($ShowLoaderExceptions -and $FailureDetails.LoaderExceptions) {
+            Write-Warning "Loader Exceptions ($($FailureDetails.LoaderExceptions.Count) total):"
+            foreach ($LoaderException in $FailureDetails.LoaderExceptions | Select-Object -First 5) {
+                Write-Warning "  - $($LoaderException.Message)"
             }
-        } else {
-            Write-Warning "Failed to import $($DLLFile.Name): Unable to load one or more of the requested types. Retrieve the LoaderExceptions property for more information."
+            if ($FailureDetails.LoaderExceptions.Count -gt 5) {
+                Write-Warning "  ... and $($FailureDetails.LoaderExceptions.Count - 5) more exceptions"
+            }
         }
 
         try {
@@ -285,55 +288,64 @@
             $AssemblyName = [PSObject]@{ Name = $DLLFile.BaseName }
         }
 
-        if (-not $ResultDLLNames.Contains($DLLFile.Name)) {
+        if (-not $ResultPaths.Contains($DLLFile.FullName)) {
             [void]$Results.Add([PSCustomObject]@{
-                    PSTypeName      = 'DLLPickle.ImportDPLibraryResult'
-                    DLLName         = $DLLFile.Name
-                    AssemblyName    = $AssemblyName.Name
-                    AssemblyVersion = $null
-                    Status          = 'Failed'
-                    Error           = 'Unable to load one or more of the requested types. Retrieve the LoaderExceptions property for more information.'
+                    PSTypeName       = 'DLLPickle.ImportDPLibraryResult'
+                    DLLName          = $DLLFile.Name
+                    AssemblyName     = $AssemblyName.Name
+                    AssemblyVersion  = $null
+                    Status           = 'Failed'
+                    Error            = $FailureDetails.ErrorMessage
+                    ErrorId          = $FailureDetails.ErrorId
+                    AttemptCount     = $FailureDetails.AttemptCount
+                    Path             = $FilePath
+                    LoadContext      = $FailureDetails.LoadContext
+                    LoaderExceptions = $FailureDetails.LoaderExceptions
                 })
-            [void]$ResultDLLNames.Add($DLLFile.Name)
+            [void]$ResultPaths.Add($DLLFile.FullName)
         }
     }
 
-    while ($DLLFileQueue.Count -gt 0 -and $RetryCount -lt $MaxRetries) {
+    while ($DLLFileQueue.Count -gt 0 -and $RetryCount -lt $MaxAttempts) {
         $UnresolvedDLLFiles = [System.Collections.Generic.List[object]]::new()
 
         foreach ($DLLFile in $DLLFileQueue) {
             $FilePath = $DLLFile.FullName
+            # Only a failed loader call can enqueue a file for another pass.
+            $Attempts = $RetryCount
+            $AssemblyName = $null
 
             try {
                 # Check if assembly is already loaded
                 $AssemblyName = [System.Reflection.AssemblyName]::GetAssemblyName($FilePath)
-                $LoadedAssembly = [System.AppDomain]::CurrentDomain.GetAssemblies() |
-                    Where-Object {
-                        $LoadedName = $_.GetName()
-                        Test-DPAssemblyIdentityCompatible -CandidateAssemblyName $LoadedName -RequestedAssemblyName $AssemblyName -AllowNewerVersion
-                    } |
-                    Select-Object -First 1
+                # A failed loader can register the assembly before reporting an error.
+                $LoadedAssembly = if ($RetryCount -eq 0) { Get-DPCompatibleAssembly $AssemblyName }
 
                 if ($LoadedAssembly) {
                     $LoadedAssemblyName = $LoadedAssembly.GetName()
-                    $Status = if ($InitiallyLoadedAssemblyKeys.Contains($LoadedAssemblyName.FullName)) { 'Already Loaded' } else { 'Imported' }
+                    $Status = if ($LoadedAssembly -in $InitiallyLoaded) { 'Already Loaded' } else { 'Imported' }
                     if ($Status -eq 'Already Loaded') {
                         Write-Verbose "Assembly already loaded: $($DLLFile.BaseName)"
                     } else {
                         Write-Verbose "Assembly was loaded during this invocation: $($DLLFile.BaseName)"
                     }
                     [void]$Results.Add([PSCustomObject]@{
-                            PSTypeName      = 'DLLPickle.ImportDPLibraryResult'
-                            DLLName         = $DLLFile.Name
-                            AssemblyName    = $LoadedAssemblyName.Name
-                            AssemblyVersion = $LoadedAssemblyName.Version.ToString()
-                            Status          = $Status
-                            Error           = $null
+                            PSTypeName       = 'DLLPickle.ImportDPLibraryResult'
+                            DLLName          = $DLLFile.Name
+                            AssemblyName     = $LoadedAssemblyName.Name
+                            AssemblyVersion  = $LoadedAssemblyName.Version.ToString()
+                            Status           = $Status
+                            Path             = $FilePath
+                            LoadContext      = $DefaultContext.Name
+                            AttemptCount     = 0
+                            LoaderExceptions = @()
+                            ErrorId          = $null
+                            Error            = $null
                         })
-                    [void]$ResultDLLNames.Add($DLLFile.Name)
+                    [void]$ResultPaths.Add($DLLFile.FullName)
                 } else {
                     $RuntimeAssemblyName = $null
-                    if ($TrustedPlatformAssemblyPathByName.ContainsKey($AssemblyName.Name)) {
+                    if ($RetryCount -eq 0 -and $TrustedPlatformAssemblyPathByName.ContainsKey($AssemblyName.Name)) {
                         try {
                             $CandidateRuntimeAssemblyName = [System.Reflection.AssemblyName]::GetAssemblyName($TrustedPlatformAssemblyPathByName[$AssemblyName.Name])
                         } catch {
@@ -358,26 +370,42 @@
                     if ($RuntimeAssemblyName) {
                         Write-Verbose "Runtime provides compatible assembly: $($AssemblyName.Name) $($RuntimeAssemblyName.Version)"
                         [void]$Results.Add([PSCustomObject]@{
-                                PSTypeName      = 'DLLPickle.ImportDPLibraryResult'
-                                DLLName         = $DLLFile.Name
-                                AssemblyName    = $RuntimeAssemblyName.Name
-                                AssemblyVersion = $RuntimeAssemblyName.Version.ToString()
-                                Status          = 'Already Loaded'
-                                Error           = $null
+                                PSTypeName       = 'DLLPickle.ImportDPLibraryResult'
+                                DLLName          = $DLLFile.Name
+                                AssemblyName     = $RuntimeAssemblyName.Name
+                                AssemblyVersion  = $RuntimeAssemblyName.Version.ToString()
+                                Status           = 'Runtime Provided'
+                                Path             = $FilePath
+                                LoadContext      = $null
+                                AttemptCount     = 0
+                                LoaderExceptions = @()
+                                ErrorId          = $null
+                                Error            = $null
                             })
-                        [void]$ResultDLLNames.Add($DLLFile.Name)
+                        [void]$ResultPaths.Add($DLLFile.FullName)
                     } else {
-                        Add-Type -Path $FilePath
+                        $Attempts++
+                        $null = Add-Type -LiteralPath $FilePath -ErrorAction Stop
+                        $LoadedAssembly = Get-DPCompatibleAssembly $AssemblyName
+                        if (-not $LoadedAssembly) {
+                            throw "No compatible assembly for '$FilePath' was observed in the default load context."
+                        }
+                        $AssemblyName = $LoadedAssembly.GetName()
                         Write-Verbose "Successfully imported: $($DLLFile.BaseName)"
                         [void]$Results.Add([PSCustomObject]@{
-                                PSTypeName      = 'DLLPickle.ImportDPLibraryResult'
-                                DLLName         = $DLLFile.Name
-                                AssemblyName    = $AssemblyName.Name
-                                AssemblyVersion = $AssemblyName.Version.ToString()
-                                Status          = 'Imported'
-                                Error           = $null
+                                PSTypeName       = 'DLLPickle.ImportDPLibraryResult'
+                                DLLName          = $DLLFile.Name
+                                AssemblyName     = $AssemblyName.Name
+                                AssemblyVersion  = $AssemblyName.Version.ToString()
+                                Status           = 'Imported'
+                                Path             = $FilePath
+                                LoadContext      = $DefaultContext.Name
+                                AttemptCount     = $RetryCount + 1
+                                LoaderExceptions = @()
+                                ErrorId          = $null
+                                Error            = $null
                             })
-                        [void]$ResultDLLNames.Add($DLLFile.Name)
+                        [void]$ResultPaths.Add($DLLFile.FullName)
                     }
                 }
             } catch [System.Reflection.ReflectionTypeLoadException] {
@@ -385,7 +413,10 @@
                 [void]$UnresolvedDLLFiles.Add($DLLFile)
                 $LoaderExceptions = $_.Exception.LoaderExceptions
                 $ErrorMessage = $_.Exception.Message
-                $LoadFailureDetailsByDLLName[$DLLFile.Name] = [PSCustomObject]@{
+                $LoadFailureDetailsByPath[$FilePath] = [PSCustomObject]@{
+                    ErrorId          = $_.FullyQualifiedErrorId
+                    AttemptCount     = $Attempts
+                    LoadContext      = if (Get-DPCompatibleAssembly $AssemblyName) { $DefaultContext.Name }
                     ErrorMessage     = $ErrorMessage
                     LoaderExceptions = $LoaderExceptions
                 }
@@ -403,7 +434,7 @@
                             Write-Verbose "  ... and $($LoaderExceptions.Count - 5) more exceptions"
                         }
                     } else {
-                        Write-Verbose "Failed to import $($DLLFile.Name) (attempt $(($RetryCount + 1))/$MaxRetries): $ErrorMessage"
+                        Write-Verbose "Failed to import $($DLLFile.Name) (attempt $(($RetryCount + 1))/$MaxAttempts): $ErrorMessage"
                         if (-not $ShowLoaderExceptions) {
                             Write-Verbose 'Use -ShowLoaderExceptions to see detailed loader exception information'
                         }
@@ -413,14 +444,19 @@
                 # Other error; do not retry
                 Write-Warning "Failed to import $($DLLFile.Name): $_"
                 [void]$Results.Add([PSCustomObject]@{
-                        PSTypeName      = 'DLLPickle.ImportDPLibraryResult'
-                        DLLName         = $DLLFile.Name
-                        AssemblyName    = $null
-                        AssemblyVersion = $null
-                        Status          = 'Failed'
-                        Error           = $_.Exception.Message
+                        PSTypeName       = 'DLLPickle.ImportDPLibraryResult'
+                        DLLName          = $DLLFile.Name
+                        AssemblyName     = if ($AssemblyName) { $AssemblyName.Name }
+                        AssemblyVersion  = $null
+                        Status           = 'Failed'
+                        Error            = $_.Exception.Message
+                        ErrorId          = $_.FullyQualifiedErrorId
+                        Path             = $FilePath
+                        AttemptCount     = $Attempts
+                        LoadContext      = if ($AssemblyName -and (Get-DPCompatibleAssembly $AssemblyName)) { $DefaultContext.Name }
+                        LoaderExceptions = @()
                     })
-                [void]$ResultDLLNames.Add($DLLFile.Name)
+                [void]$ResultPaths.Add($DLLFile.FullName)
             }
         }
 
@@ -433,7 +469,7 @@
         # If no progress was made (same failures as last iteration), record failures and exit
         if ($UnresolvedDLLFiles.Count -eq $DLLFileQueue.Count) {
             $RetryCount++
-            if ($RetryCount -ge $MaxRetries) {
+            if ($RetryCount -ge $MaxAttempts) {
                 # Record remaining unresolved DLLs as failures
                 foreach ($DLLFile in $UnresolvedDLLFiles) {
                     & $RecordFinalFailure $DLLFile

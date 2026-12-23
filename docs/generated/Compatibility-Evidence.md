@@ -63,7 +63,7 @@ Accepted rows record reviewed snapshots for the indicated profile and date. They
 
 ## Known process-isolation requirement
 
-Issue #174 remains an expected limitation: ExchangeOnlineManagement and Az.Storage can require incompatible Microsoft.OData major versions. Both import orders are tested, but separate PowerShell processes remain the documented safe boundary until fresh evidence supports a narrower rule.
+Issue #174 remains an expected limitation: ExchangeOnlineManagement and Az.Storage can require incompatible versions of `Microsoft.OData.Core`. Both import orders are tested, but separate PowerShell processes remain the documented safe boundary until fresh evidence supports a narrower rule.
 
 ## Preserved regression coverage
 

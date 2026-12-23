@@ -179,7 +179,7 @@ foreach ($RuntimeProfile in @($DependencyPolicy.runtimeProfiles)) {
 $EvidenceLines.Add('')
 $EvidenceLines.Add('## Known process-isolation requirement')
 $EvidenceLines.Add('')
-$EvidenceLines.Add('Issue #174 remains an expected limitation: ExchangeOnlineManagement and Az.Storage can require incompatible Microsoft.OData major versions. Both import orders are tested, but separate PowerShell processes remain the documented safe boundary until fresh evidence supports a narrower rule.')
+$EvidenceLines.Add('Issue #174 remains an expected limitation: ExchangeOnlineManagement and Az.Storage can require incompatible versions of `Microsoft.OData.Core`. Both import orders are tested, but separate PowerShell processes remain the documented safe boundary until fresh evidence supports a narrower rule.')
 $EvidenceLines.Add('')
 $EvidenceLines.Add('## Preserved regression coverage')
 $EvidenceLines.Add('')

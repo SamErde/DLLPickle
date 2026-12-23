@@ -8,8 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Aligned CI and the offline scanner with .NET SDK 11.0.101. The scanner now uses Ubuntu 26.04, fails on package index errors and recompiles all three existing targets offline.
+- Added [Get-DPModuleDll](docs/DLLPickle/Get-DPModuleDll.md) to compare
+  individual DLL files in selected installations. The MSAL summary
+  `Get-ModulesWithVersionSortedIdentityClient` is deprecated and remains
+  available throughout the first major release containing its successor.
 
+- Updated the build SDK from 10.0.405 to 11.0.101 in `global.json`. CI and the
+  offline scanner use that exact version. The scanner now uses Ubuntu 26.04,
+  fails on package index errors and rebuilds all three existing targets offline.
 - Working on updates to replace PlatyPS documentation creation with the new Microsoft.PowerShell.PlatyPS module. (PRs and other help would be welcomed!)
 - [#373](https://github.com/SamErde/DLLPickle/issues/373) holds all releases before checkout during the 3.0.0 transition. Keep the legacy publisher and NuGet auto-approval workflow disabled. See [Architecture §8](docs/Architecture.md#81-release-sequence).
 - Documented the unresolved review-thread maintenance workflow so review threads are not resolved as a substitute for code, test, or documentation changes (GAP-010).
