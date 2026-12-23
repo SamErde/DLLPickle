@@ -50,6 +50,9 @@ Describe 'Built module integration validation' -Tag 'Integration' {
                 View = $Found | Out-String -Width 220
                 Help = (Get-Help Find-DPModuleConflict -Parameter Warn).Description.Text
                 LegacyHelp = (Get-Help Test-DPLibraryConflict).Synopsis
+                ProfileHelp = (Get-Help Import-DPModuleProfile -Full | Out-String -Width 220)
+                LibraryHelp = (Get-Help Import-DPLibrary -Full | Out-String -Width 220)
+                Retired = (Get-Module DLLPickle).ExportedCommands.ContainsKey('Import-DPBaseProfile')
             } | ConvertTo-Json -Compress
         }
         $File = Join-Path $TestDrive CheckCatalog.ps1
@@ -67,6 +70,10 @@ Describe 'Built module integration validation' -Tag 'Integration' {
         $Result.View | Should -Match '174\s+Az.Storage, ExchangeOnlineManagement\s+Microsoft.OData.Core\s+Separate processes'
         $Result.Help | Should -Match 'warning'
         $Result.LegacyHelp | Should -Match 'deprecated'
+        $Result.ProfileHelp | Should -Match 'ImportedWithConflicts'
+        $Result.ProfileHelp | Should -Match 'global'
+        $Result.LibraryHelp | Should -Match 'refusal consumes automatic warnings'
+        $Result.Retired | Should -BeFalse
     }
 
     It 'imports DLL dependencies cleanly in PowerShell 7.4+' {

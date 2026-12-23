@@ -62,9 +62,9 @@ Deprecated in the next release.
 
 Imports DLLPickle dependency libraries.
 
-### [Import-DPBaseProfile](DLLPickle/Import-DPBaseProfile.md)
+### [Import-DPModuleProfile](DLLPickle/Import-DPModuleProfile.md)
 
-Runs `Import-DPLibrary` and imports the validated base-profile modules (Exchange Online, Microsoft Teams, Microsoft Graph, and Az.Accounts) in a known-good order.
+Previews or prepares an ordered set of modules in the global session. Reports hidden commands and stops on failure (unreleased).
 
 ### [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md)
 

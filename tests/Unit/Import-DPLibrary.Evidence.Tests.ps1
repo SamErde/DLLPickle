@@ -12,6 +12,8 @@ BeforeAll {
             $PSModuleRoot = $PSScriptRoot
             . "$Source/Private/Get-DPRuntimeProfile.ps1"
             . "$Source/Private/Resolve-DPDLLLoadOrder.ps1"
+            . "$Source/Private/Get-DPPreloadPlan.ps1"
+            . "$Source/Private/Invoke-DPPreload.ps1"
             . "$Source/Public/Import-DPLibrary.ps1"
             Copy-Item "$Source/SupportedRuntimeProfiles.json" $PSModuleRoot
             $Policy = Join-Path $PSModuleRoot 'SupportedRuntimeProfiles.json'

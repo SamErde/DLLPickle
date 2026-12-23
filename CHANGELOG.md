@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#409](https://github.com/SamErde/DLLPickle/issues/409) replaces `Import-DPBaseProfile`
+  with [Import-DPModuleProfile](docs/DLLPickle/Import-DPModuleProfile.md#description)
+  without an alias. Both imports support `-WhatIf` and `-Confirm`. The profile
+  verifies complete preload results, imports globally with `-NoClobber`,
+  reports hidden exports and stops on detected command displacement. Dependency inspection uses metadata only.
+
 - [#405](https://github.com/SamErde/DLLPickle/issues/405) adds
   [Find-DPModuleConflict](docs/DLLPickle/Find-DPModuleConflict.md) for loaded
   names. Use `-Warn` to keep the behavior of the deprecated

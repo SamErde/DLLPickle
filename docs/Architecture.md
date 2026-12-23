@@ -13,7 +13,7 @@ This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powers
 
 | Tier | Functions | Runtime requirement | What it does |
 | --- | --- | --- | --- |
-| **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPBaseProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then attempts to preload eligible assemblies into the default ALC (§3). |
+| **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPModuleProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then attempts to preload eligible assemblies into the default ALC (§3). |
 | **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, [Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md) (unreleased), `Get-ModulesWithDependency` (deprecated in the next release), [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased), [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md) (unreleased), `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release), [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) (unreleased), `Test-DPLibraryConflict` (deprecated in the next release) (plus `Get-DPConfig`/`Set-DPConfig`) | PowerShell Core. See [Troubleshooting](Troubleshooting.md) for examples. | Inspect files, resource metadata or session state and manage configuration independently of preload. |
 
 ### 1.2 Platform-support contract (decisions 1 & 2)
@@ -69,10 +69,17 @@ The runtime selection retains its major-version rule. Explicit loads must finish
 error and produce a compatible default-context assembly. Type load errors allow five total
 attempts per selected file, even if a failed attempt registered an assembly.
 
-For the next major version, `Import-DPBaseProfile` requires a nonempty set of successful
+On unreleased main both imports use one metadata-only plan per invocation.
+PEReader and MetadataLoadContext inspect local references. If neither reader can
+inspect a candidate, verbose output identifies the incomplete dependency graph.
+Ordering uses known edges and breaks unresolved ties deterministically. A single
+approval covers the planned native paths, loads and any global module imports.
+Previews and declined confirmations leave the automatic warning history alone.
+
+For the next major version, `Import-DPModuleProfile` requires a nonempty set of successful
 rows before service imports. A setup exception propagates unchanged. Failed or unusable
 results produce a failed summary followed by a terminating error. See the
-[profile migration guidance](DLLPickle/Import-DPBaseProfile.md#description).
+[profile migration guidance](DLLPickle/Import-DPModuleProfile.md#description).
 
 Every tracked assembly is classified into exactly one of:
 
@@ -277,5 +284,5 @@ Historical/resolved notes remain below when they explain the current architectur
   - Verify a package's hash/signature against the original source (e.g. NuGet) metadata before preload — a supply-chain integrity check extending the dependency-update work in §8.
   - Option to preload additional common (non-identity) assemblies beyond the default identity stack.
   - Option to inspect and preload only the newest version of relevant assemblies already present among the modules installed on the current system. The inspection side already exists (`Get-ModuleImportCandidate`, `Get-DPModuleDll` on unreleased main, `Find-DLLInPSModulePath`); this would add the preload-from-installed mode.
-  - A function to import a specific named set of assemblies — a targeted alternative to the full `Import-DPLibrary` set or `Import-DPBaseProfile`.
+  - A function to import a specific named set of assemblies — a targeted alternative to the full `Import-DPLibrary` set or `Import-DPModuleProfile`.
   - A function to clean up older installed DLLPickle module versions.

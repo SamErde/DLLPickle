@@ -17,7 +17,7 @@ A PowerShell module that helps you get un-stuck from dependency version conflict
 **After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
 
 1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
-2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile`, its unreleased replacement `Import-DPModuleProfile` and any script that calls them.
 3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
 
 The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
@@ -92,7 +92,7 @@ The older MAML and help downloads are historical.
 
 Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. On Gallery 2.4.0, `Test-DPLibraryConflict -Verbose` can return nothing when rules are unavailable. On unreleased main [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) reports catalog errors and returns matching rules without warnings unless you use `-Warn`. The shipped list covers only #174. An empty result cannot rule out #343.
 
-[Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main` it stops before service imports. See the [next major version migration guidance](DLLPickle/Import-DPBaseProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
+[Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main`, `Import-DPModuleProfile` replaces the old profile without an alias. It stops on failed preload, imports globally and reports hidden exports. Use `-WhatIf` on either unreleased import to preview the operation. See the [next major version migration guidance](DLLPickle/Import-DPModuleProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
 
 ### Development builds
 

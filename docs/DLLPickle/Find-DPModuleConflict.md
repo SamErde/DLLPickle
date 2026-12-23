@@ -94,7 +94,7 @@ All original rule fields remain available in the pipeline.
 ## NOTES
 
 [Import-DPLibrary](Import-DPLibrary.md) checks at the end of preload.
-[Import-DPBaseProfile](Import-DPBaseProfile.md) checks again after all requested
+[Import-DPModuleProfile](Import-DPModuleProfile.md) checks again after all requested
 imports succeed. Both share one automatic warning attempt per rule ID until
 DLLPickle reloads. Even a stopped warning counts. Evaluation failures produce
 verbose diagnostics and leave import results and failures intact.

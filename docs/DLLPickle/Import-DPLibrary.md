@@ -20,10 +20,17 @@ Import DLLPickle dependency libraries.
 ### __AllParameterSets
 
 ```PowerShell
-Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
+Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [-WhatIf] [-Confirm] [<CommonParameters>]
 ```
 
 ## DESCRIPTION
+
+On unreleased main, run `Import-DPLibrary -WhatIf -Verbose` to see planned native
+PATH additions and DLL loads, exclusions and runtime provision. `-Confirm` prompts
+once. Preview and refusal return no rows and do not load candidates or consume
+warnings. DLLPickle initialization can already have checked for updates.
+Reference inspection uses metadata only. When metadata cannot be read, verbose
+output identifies incomplete edges and ordering uses the remaining information.
 
 On unreleased main, `Import-DPLibrary` checks known combinations already loaded at the end of preload.
 Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
@@ -157,7 +164,7 @@ on failed rows even when you omit `-ShowLoaderExceptions`.
 
 For the next major version, add `Runtime Provided` to any list of accepted statuses.
 Gallery 2.4.0 can report this case as `Already Loaded`. A successful result cannot
-guarantee usable types or prevent a later conflict. See [profile errors](Import-DPBaseProfile.md#description)
+guarantee usable types or prevent a later conflict. See [profile errors](Import-DPModuleProfile.md#description)
 for the separate behavior of ordered service imports. Retry in a new process.
 
 ## NOTES
