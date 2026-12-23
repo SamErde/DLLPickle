@@ -1,7 +1,7 @@
 BeforeAll {
     $Manifest = (Resolve-Path "$PSScriptRoot/../../src/DLLPickle/DLLPickle.psd1").Path
     $Child = {
-        param($Manifest, $Root)
+        param($Manifest, $Root, $Guard)
         $ErrorActionPreference = 'Stop'
         $env:PSModulePath = Join-Path $PSHOME Modules
         function Get-UnexpectedHttpResponse {
@@ -9,6 +9,9 @@ BeforeAll {
             throw 'Unexpected HTTP request'
         }
         Set-Alias Invoke-RestMethod Get-UnexpectedHttpResponse
+        . $Guard
+        Enable-BlockedUpdateProxy
+        Set-Alias New-DPUpdateHttpHandler Get-UnexpectedHttpResponse
         Set-Alias Invoke-WebRequest Get-UnexpectedHttpResponse
         if (Get-Module DLLPickle -ListAvailable) { throw 'Installed DLLPickle visible' }
         Import-Module -Name $Manifest -ErrorAction Stop
@@ -96,7 +99,7 @@ BeforeAll {
     Set-Content -LiteralPath $ScriptPath -Value $Child.ToString()
     $Start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
     $Start.UseShellExecute = $false
-    foreach ($Argument in '-NoProfile', '-NonInteractive', '-File', $ScriptPath, $Manifest, $TestDrive) {
+    foreach ($Argument in '-NoProfile', '-NonInteractive', '-File', $ScriptPath, $Manifest, $TestDrive, "$PSScriptRoot/../UpdateGuard.ps1") {
         $Start.ArgumentList.Add($Argument)
     }
     foreach ($Key in 'HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME') {

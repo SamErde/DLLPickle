@@ -50,6 +50,20 @@ and retries to improve reliability during assembly probing.
 
 ## Optional Subtopics
 
+### Update preferences on unreleased main
+
+Unlike Gallery 2.4.0, main defaults to no update checks. Import never checks.
+An existing true value stays enabled even if saved by an older default.
+Before either preload command, inspect and disable checks without a reset.
+
+```powershell
+Get-DPConfig -ErrorAction Stop
+Set-DPConfig -CheckForUpdates $false -ErrorAction Stop
+```
+
+If enabled, the first approved preload checks once per module instance,
+even if the lookup fails. Preview and refusal do not consume the check.
+
 ### Recommended startup sequence
 
 ```powershell

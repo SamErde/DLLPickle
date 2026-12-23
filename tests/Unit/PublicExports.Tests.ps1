@@ -67,7 +67,7 @@ Describe 'DLLPickle public functions' {
     It 'Exports exactly the public script names from the imported checkout' {
         $Scripts = @(Get-PublicScript)
         Get-Module DLLPickle | Remove-Module -Force -ErrorAction Stop
-        # Hide installed copies from the import-time update check.
+        # Keep installed copies out of this export check.
         $PreviousModulePath = $env:PSModulePath
         try {
             $env:PSModulePath = $TestDrive

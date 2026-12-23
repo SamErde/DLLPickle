@@ -1,6 +1,6 @@
 BeforeAll {
     $Manifest = (Resolve-Path "$PSScriptRoot/../../src/DLLPickle/DLLPickle.psd1").Path
-    # The import-time update check stops before HTTP when no installed copy is discoverable.
+    # Keep fixture discovery independent of installed copies.
     $OriginalPath = $env:PSModulePath
     try {
         $env:PSModulePath = $TestDrive

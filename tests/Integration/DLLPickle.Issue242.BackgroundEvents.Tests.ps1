@@ -64,7 +64,7 @@ public static class DLLPickleIssue242Probe {
             -Step @(
                 @{
                     Name = 'Import DLLPickle'
-                    Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo'
+                    GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo'
                 }
                 @{
                     Name = 'Load assembly on worker thread'

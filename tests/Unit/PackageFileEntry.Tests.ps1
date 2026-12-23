@@ -1,7 +1,7 @@
 BeforeAll {
     $Manifest = (Resolve-Path "$PSScriptRoot/../../src/DLLPickle/DLLPickle.psd1").Path
     $Child = {
-        param($Manifest, $Root)
+        param($Manifest, $Root, $Guard)
         $ErrorActionPreference = 'Stop'
         $env:PSModulePath = Join-Path $PSHOME Modules
         function Block-Http {
@@ -10,6 +10,9 @@ BeforeAll {
         }
         Set-Alias Invoke-WebRequest Block-Http
         Set-Alias Invoke-RestMethod Block-Http
+        . $Guard
+        Enable-BlockedUpdateProxy
+        Set-Alias New-DPUpdateHttpHandler Block-Http
         Import-Module Microsoft.PowerShell.PSResourceGet
         function Get-FixtureRecord {
             param([string]$List, $Name = 'Sample', $Version = '1.0', $Location = $Root, $Kind = 'Module')
@@ -51,10 +54,11 @@ BeforeAll {
             param($LiteralPath, [switch]$Raw, [switch]$AsByteStream)
             if (!$Raw -or !$AsByteStream -or [IO.Path]::GetFileName($LiteralPath) -ne 'config.json') { throw 'Unexpected file read' }
             $script:FixtureRead = $true
-            [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false}')
+            [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":true}')
         }
         Import-Module $Manifest -Force
-        if (!$script:FixtureRead) { throw 'Preferences were not isolated' }
+        if ($script:FixtureRead) { throw 'Import read preferences' }
+        if (!(Get-DPConfig -ErrorAction Stop).CheckForUpdates -or !$script:FixtureRead) { throw 'Preferences were not isolated' }
         $Library = [PSObject].Assembly.Location
         $Version = [version][Diagnostics.FileVersionInfo]::GetVersionInfo($Library).FileVersion
         $Path = Join-Path $Root 'Client.dll'
@@ -339,7 +343,7 @@ BeforeAll {
     Set-Content -LiteralPath $ScriptPath -Value $Child.ToString()
     $Start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
     $Start.UseShellExecute = $false
-    foreach ($Argument in '-NoProfile', '-NonInteractive', '-File', $ScriptPath, $Manifest, $TestDrive) {
+    foreach ($Argument in '-NoProfile', '-NonInteractive', '-File', $ScriptPath, $Manifest, $TestDrive, "$PSScriptRoot/../UpdateGuard.ps1") {
         $Start.ArgumentList.Add($Argument)
     }
     foreach ($Key in 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME') {

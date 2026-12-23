@@ -17,7 +17,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
             $result = Get-DPConfig
 
             $result | Should -Not -BeNullOrEmpty
-            $result.CheckForUpdates | Should -BeTrue
+            $result.CheckForUpdates | Should -BeFalse
             $result.ShowLogo | Should -BeTrue
             @($result.SkipLibraries) | Should -HaveCount 0
         }
@@ -51,7 +51,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
         It 'Writes an error and returns defaults' {
             $result = Get-DPConfig -ErrorAction SilentlyContinue -ErrorVariable readError
 
-            $result.CheckForUpdates | Should -BeTrue
+            $result.CheckForUpdates | Should -BeFalse
             $result.ShowLogo | Should -BeTrue
             @($result.SkipLibraries) | Should -HaveCount 0
             $readError | Should -Not -BeNullOrEmpty

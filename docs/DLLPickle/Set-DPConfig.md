@@ -27,8 +27,12 @@ Set-DPConfig [[-CheckForUpdates] <bool>] [[-ShowLogo] <bool>] [[-SkipLibraries] 
 ## DESCRIPTION
 
 Saves the current user's preferences in `DLLPickle/config.json`. If no
-preferences exist, the defaults enable update checks and the logo and
-use an empty skip list.
+preferences exist, unreleased main defaults to update checks off, the logo
+on and an empty skip list. Gallery 2.4.0 defaults to both switches on.
+A saved true stays enabled even if an old version wrote its default.
+To disable checks before either preload without replacing other settings,
+inspect with `Get-DPConfig -ErrorAction Stop` and run
+`Set-DPConfig -CheckForUpdates $false -ErrorAction Stop`.
 
 On unreleased main, Windows uses the roaming ApplicationData folder.
 Linux and macOS follow the [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/)
@@ -81,19 +85,20 @@ Set-DPConfig -Reset -PassThru -ErrorAction Stop
 Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
-Replaces saved preferences with defaults. Both flags should be true and
-no DLLs excluded. After this write, 2.4.0 reads the empty list as `null`
-in JSON output and unreleased main shows `[]`.
+Replaces saved preferences with defaults. Main disables checks, enables the
+logo and excludes no DLLs. Gallery 2.4.0 enables both preferences. After this
+write, 2.4.0 reads the empty list as `null` in JSON output and unreleased main
+shows `[]`.
 
 ### EXAMPLE 3
 
 ```powershell
-Set-DPConfig -Reset -CheckForUpdates $false -PassThru -ErrorAction Stop
+Set-DPConfig -Reset -CheckForUpdates $true -PassThru -ErrorAction Stop
 Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
 Replaces saved preferences, keeping the default logo and empty skip list
-but disabling the automatic update preference.
+and enabling automatic checks.
 
 ### EXAMPLE 4
 
@@ -109,11 +114,14 @@ and return the effective preferences.
 
 ### -CheckForUpdates
 
-Enable or disable the check for a newer DLLPickle package on module import.
+On main, enable one attempt at the first approved preload per module instance.
+A failed lookup counts as the attempt. Gallery 2.4.0 can check on import.
+Omitting this parameter preserves a valid saved value unless you reset.
+A reset or missing value defaults to false on main and true in Gallery 2.4.0.
 
 ```yaml
 Type: System.Boolean
-DefaultValue: Existing value or true on reset or if missing
+DefaultValue: Saved value, otherwise false on main or true in Gallery 2.4.0
 SupportsWildcards: false
 Aliases: []
 ParameterSets:

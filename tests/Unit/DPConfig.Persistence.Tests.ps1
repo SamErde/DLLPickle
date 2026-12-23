@@ -36,7 +36,7 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         $Saved.Count | Should -Be 1
         $Saved[0].ShowLogo | Should -BeFalse
         $Read = Get-DPConfig -ErrorAction Stop
-        $Read.CheckForUpdates | Should -BeTrue
+        $Read.CheckForUpdates | Should -BeFalse
         $Read.ShowLogo | Should -BeFalse
         $Read.SkipLibraries.GetType() | Should -Be ([string[]])
         $Read.SkipLibraries | Should -Be @('Example.dll')
@@ -160,10 +160,10 @@ Describe 'DLLPickle preferences on disk' -Tag Unit {
         { Set-DPConfig -ShowLogo $true -ErrorAction SilentlyContinue } |
             Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
         [IO.File]::ReadAllText($File) | Should -BeExactly '{"future":true}'
-        Set-DPConfig -Reset -CheckForUpdates $false -ShowLogo $false
+        Set-DPConfig -Reset -CheckForUpdates $true -ShowLogo $false
         $Saved = [IO.File]::ReadAllText($File) | ConvertFrom-Json
         $Saved.PSObject.Properties.Name | Should -HaveCount 3
-        $Saved.CheckForUpdates | Should -BeFalse
+        $Saved.CheckForUpdates | Should -BeTrue
         $Saved.ShowLogo | Should -BeFalse
     }
 
@@ -473,7 +473,7 @@ if ($IsLinux) {
                 $AppData = Join-Path $TestDrive 'missing-appdata'
                 $env:XDG_CONFIG_HOME = $AppData
                 [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify') | Should -BeExactly $AppData
-                (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+                (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
                 Set-DPConfig -ShowLogo $false -WhatIf
                 $AppData | Should -Not -Exist
                 Set-DPConfig -ShowLogo $false

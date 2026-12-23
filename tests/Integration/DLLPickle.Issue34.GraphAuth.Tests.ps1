@@ -100,7 +100,7 @@ Describe 'Issue 34 Microsoft Graph authentication API regression' -Tag 'Integrat
             AdditionalModulePath = $SyntheticModuleRoot
             OutputPath = Join-Path $ScenarioOutputRoot 'Issue34-GraphAuthentication-Protected-Synthetic.json'
             Step = @(
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import Microsoft.Graph.Authentication'; Script = 'Import-Module Microsoft.Graph.Authentication -Force' }
                 @{ Name = 'Connect Microsoft Graph'; Script = 'Connect-MgGraph' }
             )

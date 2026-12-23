@@ -87,7 +87,9 @@ See [Set-DPConfig](DLLPickle/Set-DPConfig.md) for the differences in 2.4.0.
 
 ## Supported runtime (and Windows PowerShell 5.1)
 
-Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later. Import exposes commands and may check for updates. It doesn't preload the bundle.
+Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. Unreleased main exposes commands
+without an update check. It doesn't preload the bundle.
 
 Outside the #343 retry, compare installed DLLPickle paths with any copy already loaded in the session you're investigating. The loaded list is empty if DLLPickle isn't imported.
 
@@ -103,9 +105,25 @@ $PSVersionTable.PSVersion
 - Gallery 2.4.0 always uses `bin/net8.0`. Missing `net9.0` and `net10.0` directories are expected.
 - On unreleased `main`, preload requires an exact PowerShell minor and CLR major from the [development matrix](generated/Support-Matrix.md). Its lifecycle column is historical. See [Architecture](Architecture.md) §1.2 for release constraints.
 
+**Unreleased main** defaults to no update checks. A saved `true` stays enabled,
+even if an earlier version saved its default. To inspect and disable checks
+before either `Import-DPLibrary` or `Import-DPModuleProfile`, run these commands
+with the development module loaded. Stop on error.
+
+```powershell
+Get-DPConfig -ErrorAction Stop
+Set-DPConfig -CheckForUpdates $false -ErrorAction Stop
+```
+
+To opt in, use `Set-DPConfig -CheckForUpdates $true -ErrorAction Stop`.
+Only the first approved preload with checks enabled attempts a lookup per
+module instance. Preview and refusal leave that opportunity available.
+
 ### Check module locations
 
-Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed,
+substitute your module names below. Stop if import fails.
 
 ```powershell
 Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop

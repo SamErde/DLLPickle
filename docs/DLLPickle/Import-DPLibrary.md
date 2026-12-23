@@ -28,7 +28,14 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [-WhatIf] [-Confirm] [<
 On unreleased main, run `Import-DPLibrary -WhatIf -Verbose` to see planned native
 PATH additions and DLL loads, exclusions and runtime provision. `-Confirm` prompts
 once. Preview and refusal return no rows and do not load candidates or consume
-warnings. DLLPickle initialization can already have checked for updates.
+warnings. Preview and refusal also leave the optional update check unused.
+
+On main, `CheckForUpdates` defaults to false. With checks enabled, the first
+approved preload through either command attempts one check after loading.
+DLLPickle looks for the highest discoverable installed version, which can
+differ from the loaded copy. If it can identify that version, it queries
+PowerShell Gallery with GitHub releases as a fallback. Failed discovery or
+lookup consumes the attempt for that module instance. Nothing is installed.
 Reference inspection uses metadata only. When metadata cannot be read, verbose
 output identifies incomplete edges and ordering uses the remaining information.
 
@@ -40,8 +47,9 @@ Automatic checks share one warning attempt per rule ID until DLLPickle reloads. 
 the latest dependencies or guarantee backward compatibility or freedom from
 version conflicts. It attempts only eligible files in the local bundle.
 
-Importing DLLPickle exposes commands on PowerShell Core 7.4 or later and
-can check for a newer DLLPickle package. Preload is a separate step. Run
+Importing DLLPickle exposes commands on PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. Unreleased main skips the
+import-time check. Preload is a separate step. Run
 `Import-DPLibrary` in a fresh process before importing service modules.
 
 Gallery and GitHub 2.4.0 use only `bin/net8.0`. Unreleased `main` selects `net8.0`,

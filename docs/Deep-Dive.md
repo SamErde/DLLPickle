@@ -256,7 +256,13 @@ For those versions, **DLLPickle cannot fix the upstream incompatibility by prelo
 classified `block`. On unreleased main, run `Import-DPLibrary -WhatIf -Verbose` to see planned native
 PATH additions and DLL loads, exclusions and runtime provision. `-Confirm` prompts
 once. Preview and refusal return no rows and do not load candidates or consume
-warnings. DLLPickle initialization can already have checked for updates.
+warnings. Preview and refusal also leave the optional update check unused.
+
+On main, `CheckForUpdates` defaults to false. The first approved preload
+with checks enabled through either command checks PowerShell Gallery after
+loading, with GitHub releases as fallback. A failed lookup consumes the
+attempt for that module instance. A notice compares the highest discoverable
+installed version, which can differ from the loaded copy. Nothing is installed.
 Reference inspection uses metadata only. When metadata cannot be read, verbose
 output identifies incomplete edges and ordering uses the remaining information.
 

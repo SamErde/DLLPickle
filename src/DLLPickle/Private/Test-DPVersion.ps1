@@ -1,4 +1,16 @@
-﻿function Test-DPVersion {
+﻿function New-DPUpdateHttpHandler {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only constructs an in-memory HTTP handler. No request is sent here.')]
+    [CmdletBinding()]
+    [OutputType([Net.Http.HttpClientHandler])]
+    param()
+
+    $Handler = [Net.Http.HttpClientHandler]::new()
+    $Handler.AllowAutoRedirect = $false
+    $Handler.UseCookies = $false
+    $Handler
+}
+
+function Test-DPVersion {
     <#
     .SYNOPSIS
     Checks whether a newer DLLPickle module version is available.
@@ -37,6 +49,27 @@
         $ModuleName = 'DLLPickle'
         $CheckedAtUtc = [System.DateTime]::UtcNow
 
+        function Get-DPReleaseResponse {
+            param([uri]$Uri)
+            $Timeout = [TimeSpan]::FromSeconds(3)
+            $Limit = 1MB
+            $Client = [Net.Http.HttpClient]::new((New-DPUpdateHttpHandler))
+            $Deadline = [Threading.CancellationTokenSource]::new($Timeout)
+            $Response = $null
+            try {
+                $Client.MaxResponseContentBufferSize = $Limit
+                $Client.DefaultRequestHeaders.UserAgent.ParseAdd('DLLPickle-VersionCheck')
+                $Read = $Client.GetAsync($Uri, [Net.Http.HttpCompletionOption]::ResponseContentRead, $Deadline.Token)
+                $Response = $Read.WaitAsync($Deadline.Token).GetAwaiter().GetResult()
+                $null = $Response.EnsureSuccessStatusCode()
+                $Response.Content.ReadAsStringAsync($Deadline.Token).GetAwaiter().GetResult()
+            } finally {
+                if ($Response) { $Response.Dispose() }
+                $Client.Dispose()
+                $Deadline.Dispose()
+            }
+        }
+
         function Get-DPNormalizedVersionInfo {
             [CmdletBinding()]
             param(
@@ -46,38 +79,26 @@
                 [string]$VersionString,
 
                 [Parameter()]
-                [switch]$AllowPrerelease
+                [switch]$AllowPrerelease,
+
+                [switch]$MarkedPrerelease
             )
 
             if ([string]::IsNullOrWhiteSpace($VersionString)) {
                 return $null
             }
 
-            $SanitizedVersionString = $VersionString.Trim()
-            $NormalizedVersionString = $SanitizedVersionString -replace '^[vV]', ''
-            $IsPrerelease = $NormalizedVersionString -match '-'
-
-            if ($IsPrerelease -and -not $AllowPrerelease.IsPresent) {
-                return [PSCustomObject]@{
-                    ParsedVersion       = $null
-                    NormalizedVersion   = $NormalizedVersionString
-                    IsPrerelease        = $true
-                    IsIgnoredPrerelease = $true
-                }
-            }
-
-            $StableVersionSegment = ($NormalizedVersionString -split '[-+]')[0]
-            $ParsedVersion = $null
-
-            if (-not [System.Version]::TryParse($StableVersionSegment, [ref]$ParsedVersion)) {
-                return $null
-            }
-
-            return [PSCustomObject]@{
-                ParsedVersion       = $ParsedVersion
-                NormalizedVersion   = $NormalizedVersionString
-                IsPrerelease        = $IsPrerelease
-                IsIgnoredPrerelease = $false
+            $Normalized = $VersionString.Trim() -replace '^[vV]', ''
+            if ($Normalized -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+]|$)') { return }
+            $Semantic = $null
+            if (-not [semver]::TryParse($Normalized, [ref]$Semantic)) { return }
+            $Preview = $MarkedPrerelease -or $Semantic.PreReleaseLabel
+            if ($Preview -and -not $AllowPrerelease) { return }
+            [PSCustomObject]@{
+                ParsedVersion     = [version]::new($Semantic.Major, $Semantic.Minor, $Semantic.Patch)
+                Semantic          = $Semantic
+                NormalizedVersion = $Normalized
+                IsPrerelease      = $Preview
             }
         }
 
@@ -117,30 +138,51 @@
 
             $IsUpdateAvailable = $false
             if ($null -ne $CurrentVersion -and $null -ne $LatestVersion) {
-                $IsUpdateAvailable = $LatestVersion -gt $CurrentVersion
+                $IsUpdateAvailable = $Best.Semantic -gt $Installed.Semantic
             }
 
             return [PSCustomObject]@{
-                PSTypeName          = 'DLLPickle.VersionCheckResult'
-                ModuleName          = $ModuleName
-                IsSuccess           = $IsSuccess
-                CheckedAtUtc        = $CheckedAtUtc
-                CurrentVersion      = $CurrentVersion
-                LatestVersion       = $LatestVersion
-                LatestVersionString = $LatestVersionString
-                Source              = $Source
-                IncludePrerelease   = [bool]$IncludePrerelease
-                IsPrerelease        = $IsPrerelease
-                IsUpdateAvailable   = $IsUpdateAvailable
-                Message             = $Message
-                Recommendation      = $Recommendation
+                PSTypeName           = 'DLLPickle.VersionCheckResult'
+                ModuleName           = $ModuleName
+                IsSuccess            = $IsSuccess
+                CheckedAtUtc         = $CheckedAtUtc
+                CurrentVersion       = $CurrentVersion
+                CurrentVersionString = $Installed.NormalizedVersion
+                LatestVersion        = $LatestVersion
+                LatestVersionString  = $LatestVersionString
+                Source               = $Source
+                IncludePrerelease    = [bool]$IncludePrerelease
+                IsPrerelease         = $IsPrerelease
+                IsUpdateAvailable    = $IsUpdateAvailable
+                Message              = $Message
+                Recommendation       = $Recommendation
             }
         }
     }
 
     process {
-        $LocalModule = Get-Module -Name $ModuleName -ListAvailable | Sort-Object -Property Version -Descending | Select-Object -First 1
-        if (-not $LocalModule) {
+        $Installed = $null
+        # Resolve the highest numeric core before interpreting prerelease metadata.
+        # Older non-semantic installations cannot make that comparison ambiguous.
+        $Discoverable = Get-Module -Name $ModuleName -ListAvailable -ErrorAction Stop |
+            Sort-Object -Property Version -Descending
+        $HighestCore = $null
+        foreach ($Local in $Discoverable) {
+            $Number = [version]$Local.Version
+            $Core = [version]::new($Number.Major, $Number.Minor, [Math]::Max(0, $Number.Build))
+            if ($null -eq $HighestCore) { $HighestCore = $Core }
+            if ($Core -lt $HighestCore) { break }
+            if ($Number.Revision -gt 0) { throw 'Cannot compare a four-part installation with a semantic release.' }
+            $Label = $Local.PrivateData.PSData.Prerelease
+            $Text = $Core.ToString()
+            if ($Label) { $Text += "-$Label" }
+            $VersionInfo = Get-DPNormalizedVersionInfo $Text -AllowPrerelease
+            if (!$VersionInfo) { throw 'Invalid DLLPickle installation version.' }
+            if (!$Installed -or $VersionInfo.Semantic -gt $Installed.Semantic) {
+                $Installed = $VersionInfo
+            }
+        }
+        if (-not $Installed) {
             $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
                 [System.IO.FileNotFoundException]::new("$ModuleName module not found in PSModulePath."),
                 'DPModuleNotFound',
@@ -152,7 +194,7 @@
             return New-DPVersionCheckResult -IsSuccess $false -CurrentVersion $null -LatestVersion $null -LatestVersionString $null -Source 'Local' -IsPrerelease $false -Message "$ModuleName is not installed locally." -Recommendation "Install-Module $ModuleName"
         }
 
-        $CurrentVersion = [System.Version]$LocalModule.Version
+        $CurrentVersion = $Installed.ParsedVersion
         $LatestVersion = $null
         $LatestVersionString = $null
         $Source = $null
@@ -162,40 +204,49 @@
 
         Write-Verbose 'Checking PowerShell Gallery for updates.'
         try {
-            $GalleryUri = "https://www.powershellgallery.com/api/v2/Packages?`$filter=Id eq '$ModuleName' and IsLatestVersion"
-            $GalleryData = Invoke-RestMethod -Uri $GalleryUri -ErrorAction Stop
-
-            $CandidateVersionString = $null
-            if ($null -ne $GalleryData) {
-                # The v2 OData endpoint returns a feed/entry structure; locate the entry node first.
-                $entry = $null
-                if ($null -ne $GalleryData.entry) {
-                    $entry = $GalleryData.entry
-                } elseif ($null -ne $GalleryData.feed -and $null -ne $GalleryData.feed.entry) {
-                    $entry = $GalleryData.feed.entry
+            $Filter = if ($IncludePrerelease) { 'IsAbsoluteLatestVersion' } else { 'IsLatestVersion' }
+            $GalleryUri = "https://www.powershellgallery.com/api/v2/Packages?`$filter=Id eq '$ModuleName' and $Filter"
+            $Xml = [Xml.XmlDocument]::new()
+            $Xml.XmlResolver = $null
+            $Options = [Xml.XmlReaderSettings]::new()
+            $Options.DtdProcessing = 'Prohibit'
+            $Options.XmlResolver = $null
+            $Options.MaxCharactersInDocument = 1MB
+            $Reader = [Xml.XmlReader]::Create([IO.StringReader]::new((Get-DPReleaseResponse $GalleryUri)), $Options)
+            try { $Xml.Load($Reader) } finally { $Reader.Dispose() }
+            $Best = $null
+            # A properties node nested in another record is never a release.
+            $Records = $Xml.SelectNodes("/*[local-name()='properties' or local-name()='entry'] | /*[local-name()='feed']/*[local-name()='entry']")
+            foreach ($Record in $Records) {
+                $Nodes = $Record.SelectNodes("self::*[local-name()='properties'] | *[local-name()='properties'] | *[local-name()='content']/*[local-name()='properties']")
+                if ($Nodes.Count -ne 1) { continue }
+                $Properties = $Nodes[0]
+                $Fields = @{}
+                $Invalid = $false
+                foreach ($Field in $Properties.ChildNodes) {
+                    $Key = $Field.LocalName
+                    if ($Key -notin 'Id', 'Listed', 'Version', 'IsPrerelease') { continue }
+                    if ($Fields.ContainsKey($Key) -or $Field.SelectSingleNode('*')) {
+                        $Invalid = $true
+                        break
+                    }
+                    $Fields[$Key] = $Field.InnerText
                 }
-
-                if ($entry -is [System.Array]) {
-                    $entry = $entry | Select-Object -First 1
-                }
-
-                if ($null -ne $entry -and $null -ne $entry.properties -and $null -ne $entry.properties.Version) {
-                    $CandidateVersionString = [string]$entry.properties.Version
-                } elseif ($null -ne $GalleryData.properties -and $null -ne $GalleryData.properties.Version) {
-                    # Some callers and tests mock the payload without feed/entry wrapping.
-                    $CandidateVersionString = [string]$GalleryData.properties.Version
+                if ($Invalid -or ($Fields.ContainsKey('Id') -and $Fields.Id -ne $ModuleName) -or
+                    ($Fields.ContainsKey('Listed') -and $Fields.Listed -ne 'true')) { continue }
+                $VersionText = $Fields.Version
+                $Marked = $false
+                if ($Fields.ContainsKey('IsPrerelease') -and ![bool]::TryParse($Fields.IsPrerelease, [ref]$Marked)) { continue }
+                $Candidate = Get-DPNormalizedVersionInfo $VersionText -AllowPrerelease:$IncludePrerelease -MarkedPrerelease:$Marked
+                if ($Candidate -and (!$Best -or $Candidate.Semantic -gt $Best.Semantic)) {
+                    $Best = $Candidate
                 }
             }
-
-            $GalleryVersionInfo = Get-DPNormalizedVersionInfo -VersionString $CandidateVersionString -AllowPrerelease:$IncludePrerelease
-            if ($null -ne $GalleryVersionInfo -and $null -ne $GalleryVersionInfo.ParsedVersion) {
-                $LatestVersion = $GalleryVersionInfo.ParsedVersion
-                $LatestVersionString = $GalleryVersionInfo.NormalizedVersion
-                $IsPrerelease = [bool]$GalleryVersionInfo.IsPrerelease
+            if ($Best) {
+                $LatestVersion = $Best.ParsedVersion
+                $LatestVersionString = $Best.NormalizedVersion
+                $IsPrerelease = $Best.IsPrerelease
                 $Source = 'PowerShellGallery'
-                Write-Verbose "PowerShell Gallery returned version '$LatestVersionString'."
-            } elseif ($null -ne $GalleryVersionInfo -and $GalleryVersionInfo.IsIgnoredPrerelease) {
-                Write-Verbose "PowerShell Gallery returned prerelease version '$($GalleryVersionInfo.NormalizedVersion)' and it was ignored."
             }
         } catch {
             $GalleryError = $_
@@ -205,33 +256,25 @@
         if ($null -eq $LatestVersion) {
             Write-Verbose 'Checking GitHub releases for updates.'
             try {
-                $GithubUri = 'https://api.github.com/repos/SamErde/DLLPickle/releases'
-                $GithubData = Invoke-RestMethod -Uri $GithubUri -Headers @{ 'User-Agent' = 'DLLPickle-VersionCheck' } -ErrorAction Stop
-
-                if ($null -ne $GithubData) {
-                    foreach ($release in $GithubData) {
-                        if ($release.draft -eq $true) {
-                            continue
-                        }
-
-                        $TagName = if ($null -ne $release.tag_name) { [string]$release.tag_name } else { $null }
-                        $GithubVersionInfo = Get-DPNormalizedVersionInfo -VersionString $TagName -AllowPrerelease:$IncludePrerelease
-
-                        if ($null -ne $GithubVersionInfo -and $null -ne $GithubVersionInfo.ParsedVersion) {
-                            $LatestVersion = $GithubVersionInfo.ParsedVersion
-                            $LatestVersionString = $GithubVersionInfo.NormalizedVersion
-                            $IsPrerelease = [bool]$GithubVersionInfo.IsPrerelease
-                            $Source = 'GitHub'
-                            Write-Verbose "GitHub returned version '$LatestVersionString'."
-                            break
-                        } elseif ($null -ne $GithubVersionInfo -and $GithubVersionInfo.IsIgnoredPrerelease) {
-                            Write-Verbose "GitHub returned prerelease version '$($GithubVersionInfo.NormalizedVersion)' and it was ignored because IncludePrerelease is not specified."
-                        }
+                $GithubUri = 'https://api.github.com/repos/SamErde/DLLPickle/releases?per_page=100'
+                $Releases = Get-DPReleaseResponse $GithubUri | ConvertFrom-Json -Depth 16 -NoEnumerate -ErrorAction Stop
+                if ($Releases -isnot [array]) { throw 'Invalid releases response.' }
+                $Best = $null
+                foreach ($Release in $Releases) {
+                    if ($Release.draft -isnot [bool] -or $Release.draft -or
+                        $Release.prerelease -isnot [bool] -or $Release.tag_name -isnot [string]) {
+                        continue
                     }
-
-                    if ($null -eq $LatestVersion) {
-                        Write-Verbose 'No suitable GitHub release was found that matches the IncludePrerelease setting.'
+                    $Candidate = Get-DPNormalizedVersionInfo $Release.tag_name -AllowPrerelease:$IncludePrerelease -MarkedPrerelease:$Release.prerelease
+                    if ($Candidate -and (!$Best -or $Candidate.Semantic -gt $Best.Semantic)) {
+                        $Best = $Candidate
                     }
+                }
+                if ($Best) {
+                    $LatestVersion = $Best.ParsedVersion
+                    $LatestVersionString = $Best.NormalizedVersion
+                    $IsPrerelease = $Best.IsPrerelease
+                    $Source = 'GitHub'
                 }
             } catch {
                 $GithubError = $_
@@ -258,13 +301,13 @@
             return New-DPVersionCheckResult -IsSuccess $false -CurrentVersion $CurrentVersion -LatestVersion $null -LatestVersionString $null -Source 'Unavailable' -IsPrerelease $false -Message 'Unable to determine latest remote version.' -Recommendation 'Verify internet connectivity and upstream API availability.'
         }
 
-        $Message = if ($LatestVersion -gt $CurrentVersion) {
-            "Update available. Current version is $CurrentVersion and latest version is $LatestVersionString."
+        $Message = if ($Best.Semantic -gt $Installed.Semantic) {
+            "Update available. Highest discoverable installed version is $($Installed.NormalizedVersion) and latest version is $LatestVersionString."
         } else {
-            "Module is up to date at version $CurrentVersion."
+            "No newer release found than the highest discoverable installed version $($Installed.NormalizedVersion)."
         }
 
-        $Recommendation = if ($LatestVersion -gt $CurrentVersion) {
+        $Recommendation = if ($Best.Semantic -gt $Installed.Semantic) {
             "Update-Module $ModuleName"
         } else {
             $null

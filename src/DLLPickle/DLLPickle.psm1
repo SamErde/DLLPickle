@@ -29,18 +29,3 @@ foreach ($File in @($Public + $Private)) {
 
 # Export all public functions.
 Export-ModuleMember -Function $Public.Basename
-
-try {
-    $Settings = Get-DPConfig -ErrorAction Stop
-} catch {
-    $Settings = $null
-    Write-Warning "$($_.Exception.Message) Skipping the update check. Repair the file or use Set-DPConfig -Reset."
-}
-
-# Check for updates unless the user has disabled update checks in their configuration.
-if ($Settings -and $Settings.CheckForUpdates) {
-    $DPVersionInfo = Test-DPVersion -ErrorAction SilentlyContinue
-    if ($DPVersionInfo -and $DPVersionInfo.IsSuccess -and $DPVersionInfo.IsUpdateAvailable) {
-        Write-Warning ('A new version of DLLPickle is available: {0}' -f $DPVersionInfo.LatestVersion)
-    }
-}

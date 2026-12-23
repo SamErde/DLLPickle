@@ -23,7 +23,9 @@ function Invoke-DLLPickleScenario {
 
     .PARAMETER Step
     Ordered hashtables with Name and Script keys. Optional StopOnError stops
-    later steps when a step fails.
+    later steps when a step fails. GuardPreload isolates a DLLPickle step.
+    Call Assert-ScenarioPreload between importing DLLPickle and preloading.
+    A missing or failed guard terminates the runner, independent of step errors.
 
     .PARAMETER OutputPath
     Destination JSON path. A temporary path is used when omitted.
@@ -39,7 +41,9 @@ function Invoke-DLLPickleScenario {
 
     .OUTPUTS
     PSCustomObject
-    Returns the parsed scenario result object.
+    Returns the parsed scenario result, including expected step failures.
+    The child must echo this invocation's identifier. Missing or stale
+    output and fixture guard failures terminate the runner.
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -87,11 +91,14 @@ function Invoke-DLLPickleScenario {
                 Name        = [string]$StepItem.Name
                 Script      = [string]$StepItem.Script
                 StopOnError = [bool]$StepItem.StopOnError
+                GuardPreload = [bool]$StepItem.GuardPreload
             }
         }
     )
 
     $Payload = [ordered]@{
+        GuardPath          = Join-Path $PSScriptRoot '../UpdateGuard.ps1'
+        InvocationId       = [guid]::NewGuid().ToString()
         Name               = $Name
         ModuleManifestPath = $ModuleManifestPath
         AdditionalModulePath = @($AdditionalModulePath | Where-Object {
@@ -244,6 +251,7 @@ if (-not [string]::IsNullOrWhiteSpace($ScenarioModuleManifestPath)) {
     $RuntimeProfile = Get-DPRuntimeProfile -PolicyPath $RuntimePolicyPath -PowerShellVersion $PSVersionTable.PSVersion -DotNetMajor ([Environment]::Version.Major)
 }
 $Scenario = [ordered]@{
+    InvocationId       = $Payload.InvocationId
     ScenarioName       = [string]$Payload.Name
     StartedAt          = [System.DateTimeOffset]::UtcNow.ToString('o')
     ModuleManifestPath = $ScenarioModuleManifestPath
@@ -271,6 +279,11 @@ $Scenario = [ordered]@{
     Steps              = [System.Collections.Generic.List[object]]::new()
 }
 
+function Assert-ScenarioPreload {
+    Assert-UpdateFixture $ScenarioModuleManifestPath
+    $script:GuardVerified = $true
+}
+
 $ScenarioFailed = $false
 foreach ($Step in @($Payload.Steps)) {
     $AssembliesBefore = @(Get-DLLPickleScenarioAssemblySnapshot)
@@ -278,6 +291,12 @@ foreach ($Step in @($Payload.Steps)) {
     $StepError = $null
     $StepSucceeded = $true
 
+    if ($Step.GuardPreload) {
+        $script:GuardVerified = $false
+        $PreviousProxy = [Net.Http.HttpClient]::DefaultProxy
+        . $Payload.GuardPath
+        Initialize-UpdateFixture $ScenarioAppDataRoot
+    }
     try {
         $ScriptBlock = [scriptblock]::Create([string]$Step.Script)
         $StepOutput = @(& $ScriptBlock 3>&1 4>&1 5>&1 6>&1)
@@ -285,6 +304,14 @@ foreach ($Step in @($Payload.Steps)) {
         $StepSucceeded = $false
         $ScenarioFailed = $true
         $StepError = ConvertTo-DLLPickleScenarioError -ErrorRecord $_
+    } finally {
+        if ($Step.GuardPreload) {
+            [Net.Http.HttpClient]::DefaultProxy = $PreviousProxy
+            Remove-Alias -Scope Script -Name Get-DPApplicationData, New-DPUpdateHttpHandler
+            if (!$script:GuardVerified -or $script:FixtureAttempts) {
+                throw "DLLPickle fixture guard failed. $($StepError.Message)"
+            }
+        }
     }
 
     $ImportResults = @(
@@ -370,6 +397,10 @@ exit 0
         }
 
         $Result = Get-Content -LiteralPath $OutputPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ($Result -isnot [PSCustomObject] -or $Result.InvocationId -isnot [string] -or
+            $Result.InvocationId -cne $Payload.InvocationId) {
+            throw "Scenario '$Name' did not produce fresh output. $($ProcessOutput -join [Environment]::NewLine)"
+        }
         $Result | Add-Member -MemberType NoteProperty -Name ProcessExitCode -Value $ProcessExitCode -Force
         $Result | Add-Member -MemberType NoteProperty -Name ProcessOutput -Value @($ProcessOutput | ForEach-Object { $_.ToString() }) -Force
         return $Result

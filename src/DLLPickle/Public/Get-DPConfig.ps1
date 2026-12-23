@@ -9,6 +9,8 @@
     Only on macOS without a valid override, a missing primary file falls back to
     ~/Library/Application Support/DLLPickle/config.json. Reading never migrates preferences.
     Missing, unreadable or invalid configuration returns default values.
+    CheckForUpdates defaults to false, ShowLogo to true and SkipLibraries to an empty list.
+    Reading preferences never checks for updates. A valid saved true remains enabled.
     The JSON root must be an object. Non-null CheckForUpdates and ShowLogo values must be booleans;
     non-null SkipLibraries must be an array of strings. Missing or null settings use defaults. Unknown settings are ignored.
     Setting names are case-insensitive; repeated recognized settings are rejected. Comments and trailing commas

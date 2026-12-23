@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#411](https://github.com/SamErde/DLLPickle/issues/411) defaults update checks
+  to off and removes import-time checks. Saved true values remain enabled.
+  Either preload command can trigger the first approved check per module
+  instance. A failed lookup counts as the attempt. To disable before preload
+  without a reset, run `Set-DPConfig -CheckForUpdates $false -ErrorAction Stop`.
+
 - [#409](https://github.com/SamErde/DLLPickle/issues/409) replaces `Import-DPBaseProfile`
   with [Import-DPModuleProfile](docs/DLLPickle/Import-DPModuleProfile.md#description)
   without an alias. Both imports support `-WhatIf` and `-Confirm`. The profile

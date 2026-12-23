@@ -229,6 +229,10 @@ function Get-DPPreloadPlan {
         }
     }
 
+    if ($Settings.CheckForUpdates -and !$script:DPUpdateAttempted) {
+        $Actions.Add('Check PowerShell Gallery for a DLLPickle update, with GitHub releases as fallback')
+    }
+
     [PSCustomObject]@{
         Settings        = $Settings
         Files           = $DLLFiles

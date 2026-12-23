@@ -46,7 +46,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
             $Result = Set-DPConfig -ShowLogo $false -PassThru
 
             $Result | Should -Not -BeNullOrEmpty
-            $Result.CheckForUpdates | Should -BeTrue
+            $Result.CheckForUpdates | Should -BeFalse
             $Result.ShowLogo | Should -BeFalse
             @($Result.SkipLibraries | Where-Object { $null -ne $_ }) | Should -HaveCount 0
 
