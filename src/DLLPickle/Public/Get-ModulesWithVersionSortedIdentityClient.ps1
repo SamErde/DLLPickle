@@ -9,6 +9,7 @@ function Get-ModulesWithVersionSortedIdentityClient {
     Get-DPModuleDll.
 
     Searches each candidate for Microsoft.Identity.Client.dll and compares file versions numerically.
+    On Unix only regular files are inspected.
     Results are sorted by descending DLLVersion, then Name and ModuleBase. This does not predict which
     assembly will load or recommend an import order. Use -Verbose to see absent files and unusable file versions.
     A missing candidate or a candidate with only unusable file versions produces a nonterminating error.

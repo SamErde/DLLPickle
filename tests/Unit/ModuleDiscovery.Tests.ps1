@@ -786,4 +786,126 @@ Describe 'Module discovery' {
             [IO.File]::SetUnixFileMode($Parent, $Mode)
         }
     }
+
+    It 'reads regular DLLs without blocking on a matching Unix named pipe' {
+        $Base = Initialize-TestInstallation $First DPPipe
+        Initialize-TestLibrary "$Base/regular" '8.0.0.0'
+        if (!$IsWindows) {
+            & mkfifo "$Base/Microsoft.Identity.Client.dll"
+            $LASTEXITCODE | Should -Be 0
+        }
+
+        # Keep the deadline outside the process that might block reading the pipe.
+        $Start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $Start.UseShellExecute = $false
+        $Start.Environment['DP_TEST_MANIFEST'] = $Manifest
+        $Start.Environment['DP_TEST_ROOT'] = $First
+        $Start.ArgumentList.Add('-NoProfile')
+        $Start.ArgumentList.Add('-NonInteractive')
+        $Start.ArgumentList.Add('-Command')
+        $Start.ArgumentList.Add(@'
+$ErrorActionPreference = 'Stop'
+function global:Invoke-RestMethod { throw 'Offline test' }
+Import-Module $env:DP_TEST_MANIFEST -Force
+$env:PSModulePath = $env:DP_TEST_ROOT
+$Rows = @(Get-DPModuleDll -ModuleName DPPipe, DPAlpha -FileName Microsoft.Identity.Client.dll)
+if ($Rows.Count -ne 2 -or $Rows[0].FileVersion -ne [version]'8.0.0.0' -or $Rows[1].ModuleName -ne 'DPAlpha') { exit 2 }
+$Summary = Get-ModulesWithVersionSortedIdentityClient DPPipe
+if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
+'@)
+        $Child = [Diagnostics.Process]::Start($Start)
+        try {
+            # Allow for a cold host and module import on a busy runner. A FIFO read never completes.
+            $Child.WaitForExit(120000) | Should -BeTrue -Because 'a pipe must never be opened to read DLL metadata'
+            $Child.ExitCode | Should -Be 0
+        } finally {
+            if (!$Child.HasExited) {
+                $Child.Kill($true)
+                $null = $Child.WaitForExit(5000)
+            }
+            $Child.Dispose()
+        }
+    }
+
+    It 'distinguishes separate case trees before probing an unreadable lower directory' {
+        $Upper = Join-Path $TestDrive Tree
+        $Lower = Join-Path $TestDrive tree
+        $Base = Initialize-TestInstallation "$Upper/Leaf" DPBranch
+        Initialize-TestLibrary $Base '8.0.0.0'
+        $Distinct = ![IO.Directory]::Exists($Lower)
+        if ($Distinct) {
+            $Other = Initialize-TestInstallation "$Lower/leaf" DPBranch
+            Initialize-TestLibrary $Other '7.0.0.0'
+        }
+        $One = Get-Module -ListAvailable -Name "$Upper/Leaf/DPBranch/1.0.0/DPBranch.psd1"
+        $Two = Get-Module -ListAvailable -Name "$Lower/leaf/DPBranch/1.0.0/DPBranch.psd1"
+        try {
+            if (!$IsWindows -and $Distinct) {
+                $Mode = [IO.File]::GetUnixFileMode($Upper)
+                [IO.File]::SetUnixFileMode($Upper, [IO.UnixFileMode]::UserExecute)
+            }
+            $Rows = @($One, $Two | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+            $Rows.Count | Should -Be (1 + [int]$Distinct)
+        } finally {
+            if (!$IsWindows -and $Distinct) { [IO.File]::SetUnixFileMode($Upper, $Mode) }
+        }
+    }
+
+    It 'compares literal pattern characters in parent names without matching unrelated siblings' {
+        $Literal = if ($IsWindows) { '[x]' } else { '*?' }
+        $Fixture = [IO.Directory]::CreateTempSubdirectory("dp-pattern-")
+        try {
+            $Upper = "$($Fixture.FullName)/Top$Literal"
+            $Lower = "$($Fixture.FullName)/top$Literal"
+            $Base = Initialize-TestInstallation $Upper DPLiteralCase
+            Initialize-TestLibrary $Base '8.0.0.0'
+            $null = [IO.Directory]::CreateDirectory("$($Fixture.FullName)/Topxy")
+            $Distinct = ![IO.Directory]::Exists($Lower)
+            if ($Distinct) {
+                $Other = Initialize-TestInstallation $Lower DPLiteralCase
+                Initialize-TestLibrary $Other '7.0.0.0'
+            }
+            $Selected = foreach ($Root in $Upper, $Lower) {
+                $ManifestPath = [WildcardPattern]::Escape("$Root/DPLiteralCase/1.0.0/DPLiteralCase.psd1")
+                Get-Module -ListAvailable -Name "FileSystem::$ManifestPath" -ErrorAction Stop
+            }
+            $Selected.Count | Should -Be 2
+            $Rows = @($Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+            $Rows.Count | Should -Be (1 + [int]$Distinct)
+        } finally {
+            # Pester 5 cleanup expands the literal wildcard names and can delete a sibling twice.
+            $Fixture.Delete($true)
+        }
+    }
+
+    It 'leaves absent metadata null and preserves nonempty raw version text' {
+        $Base = Initialize-TestInstallation $First DPText
+        Initialize-TestLibrary $Base '1.0.0.0'
+        Initialize-TestLibrary "$Base/other" '2.0.0.0'
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
+            foreach ($File in (Get-Item -LiteralPath "$Base/Microsoft.Identity.Client.dll", "$Base/other/Microsoft.Identity.Client.dll")) {
+                $Info = if ($File.Directory.Name -eq 'other') {
+                    [pscustomobject]@{ FileVersion = ''; ProductVersion = 'preview'; ProductName = ' ' }
+                } else {
+                    [pscustomobject]@{ FileVersion = 'preview build'; ProductVersion = ''; ProductName = '' }
+                }
+                [pscustomobject]@{
+                    Name        = $File.Name
+                    FullName    = $File.FullName
+                    LinkTarget  = $File.LinkTarget
+                    UnixStat    = $File.UnixStat
+                    VersionInfo = $Info
+                }
+            }
+        }
+        $Row, $Other = Get-DPModuleDll -ModuleName DPText -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+        $Row.FileVersionRaw | Should -BeExactly 'preview build'
+        ($null -eq $Row.FileVersion) | Should -BeTrue
+        ($null -eq $Row.ProductVersion) | Should -BeTrue
+        ($null -eq $Row.ProductName) | Should -BeTrue
+        $Row.AssemblyVersion | Should -Be ([version]'1.2.3.4')
+        ($null -eq $Other.FileVersionRaw) | Should -BeTrue
+        $Other.ProductName | Should -BeExactly ' '
+        $Other.ProductVersion | Should -BeExactly 'preview'
+    }
 }

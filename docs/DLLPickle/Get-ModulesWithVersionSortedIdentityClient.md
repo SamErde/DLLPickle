@@ -45,6 +45,7 @@ Avoid importing a module once per file.
 On unreleased main, searches each distinct estimated import candidate for
 `Microsoft.Identity.Client.dll` (MSAL). It compares file versions numerically,
 so 6.10 ranks above 6.9. Linked files and directory links are excluded.
+On Unix only regular files are inspected.
 Missing candidates or candidates with only unusable versions produce
 nonterminating errors. Other candidates still contribute results unless you
 use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL

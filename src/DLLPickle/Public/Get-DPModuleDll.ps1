@@ -8,7 +8,7 @@ function Get-DPModuleDll {
     Results sort by descending numeric file version (unknown last), then module name and full path.
     A missing or inaccessible installation produces a nonterminating error. Use -ErrorAction Stop for
     complete results and -Verbose to see successful searches without a match.
-    Searches skip linked files and directory links.
+    Searches skip linked files and directory links. On Unix only regular files are inspected.
     If selected installations overlap, the closest module base owns the file, then the first name
     in ordinal order. An inaccessible assembly identity raises a read error and leaves the file visible
     unless you use -ErrorAction Stop. A native DLL has no managed identity.
@@ -150,10 +150,10 @@ function Get-DPModuleDll {
                     RelativePath    = $RelativePath
                     FullName        = $File.FullName
                     FileVersion     = $File.FileVersion
-                    FileVersionRaw  = $Info.FileVersion
-                    ProductName     = $Info.ProductName
-                    ProductVersion  = $Info.ProductVersion
-                    AssemblyName    = $Identity.Name
+                    FileVersionRaw  = if ($Info.FileVersion) { $Info.FileVersion }
+                    ProductName     = if ($Info.ProductName) { $Info.ProductName }
+                    ProductVersion  = if ($Info.ProductVersion) { $Info.ProductVersion }
+                    AssemblyName    = if ($Identity.Name) { $Identity.Name }
                     AssemblyVersion = $Identity.Version
                 }
                 $PathGroup.Add($Row)

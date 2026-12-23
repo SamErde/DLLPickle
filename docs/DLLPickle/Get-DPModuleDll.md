@@ -103,8 +103,9 @@ module name and full path in ordinal order.
 | AssemblyName, AssemblyVersion | Managed assembly identity, when available |
 
 `ModuleVersion`, `FileVersion` and `AssemblyVersion` are System.Version values.
-Other fields contain strings. Missing metadata and unparseable typed versions
-are null. A native DLL can have a file version without a managed assembly
+Other fields contain strings. Missing and empty metadata values are null.
+An unparseable file version stays in `FileVersionRaw` with a null `FileVersion`.
+A native DLL can have a file version without a managed assembly
 identity.
 
 If the search cannot check whether differently cased paths refer to one file,
@@ -113,7 +114,9 @@ it reports a read error and keeps the unconfirmed paths separate.
 A locked file can produce a read error and a row with unavailable assembly
 metadata. An inaccessible installation produces an error instead of a successful
 no-match message.
-The search skips linked files and directory links. Use real installation paths.
+The search skips linked files and directory links. On Unix it ignores pipes,
+devices and other non-regular entries. If the file type cannot be determined,
+the search reports a read error. Use real installation paths.
 The command rejects linked installation bases and linked module directories
 above version folders.
 

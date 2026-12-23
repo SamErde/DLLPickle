@@ -32,6 +32,15 @@ function Get-DPDllFile {
                 if ($_.Name -ne $FileName) { return }
             } elseif (!$_.Name.Equals($FileName, [StringComparison]::OrdinalIgnoreCase)) { return }
 
+            # On Unix, -File includes pipes and devices. Reading their metadata can block.
+            if (!$IsWindows) {
+                $Kind = $_.UnixStat.ItemType
+                if ($null -eq $Kind) {
+                    Write-Error "Cannot determine file type for '$($_.FullName)'." -Category ReadError -TargetObject $_.FullName
+                    return
+                }
+                if ($Kind -ne 'File') { return }
+            }
             $Info = $_.VersionInfo
             $Version = $null
             $null = [version]::TryParse($Info.FileVersion, [ref]$Version)

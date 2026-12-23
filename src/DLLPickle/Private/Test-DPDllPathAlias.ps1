@@ -20,22 +20,29 @@ function Test-DPDllPathAlias {
 
     $A = [IO.FileInfo]::new($Left).Directory
     $B = [IO.FileInfo]::new($Right).Directory
+    # Visit ancestors first. Separate trees need no further checks below the split.
+    $Components = [System.Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    while ($A.Parent -and !$A.FullName.Equals($B.FullName, [StringComparison]::Ordinal)) {
+        if (!$A.Name.Equals($B.Name, [StringComparison]::Ordinal)) { $Components.Push($A) }
+        $A = $A.Parent
+        $B = $B.Parent
+    }
+
     $Options = [IO.EnumerationOptions]::new()
     $Options.MatchCasing = [IO.MatchCasing]::CaseInsensitive
     $Options.AttributesToSkip = 0
     $Options.IgnoreInaccessible = $false
-    while ($A.Parent -and !$A.FullName.Equals($B.FullName, [StringComparison]::Ordinal)) {
-        if (!$A.Name.Equals($B.Name, [StringComparison]::Ordinal)) {
-            # Look up just the differing component, never recurse into its siblings.
-            if ($A.Name.IndexOfAny([char[]]'*?') -ge 0) { return $false }
-            $Count = 0
-            foreach ($Entry in $A.Parent.EnumerateDirectories($A.Name, $Options)) {
-                if (++$Count -gt 1) { return $false }
-            }
-            if (!$Count) { return $false }
+    foreach ($Component in $Components) {
+        # Look up just the differing component, never recurse into its siblings.
+        # Unix permits literal * and ? in directory names. Compare those names in the
+        # immediate parent without treating the caller's name as a search pattern.
+        $Pattern = if ($Component.Name.IndexOfAny([char[]]'*?') -ge 0) { '*' } else { $Component.Name }
+        $Count = 0
+        foreach ($Entry in $Component.Parent.EnumerateDirectories($Pattern, $Options)) {
+            if (!$Entry.Name.Equals($Component.Name, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (++$Count -gt 1) { return $false }
         }
-        $A = $A.Parent
-        $B = $B.Parent
+        if (!$Count) { return $false }
     }
     return $true
 }
