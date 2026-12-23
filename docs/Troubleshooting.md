@@ -191,6 +191,22 @@ Skip both commands for the [#343 workaround](https://github.com/SamErde/DLLPickl
 
 Check every result before connecting. On an error or any `Failed` row, stop and start a new process before retrying. Removing modules won't reset the loaded assemblies.
 
+## Inspect assemblies after imports
+
+If the development command [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md)
+is already available, run it **in the affected process**. Gallery 2.4.0 does
+not include it. Keep the separate #343 service retry free of DLLPickle.
+
+```powershell
+Get-DPLoadedAssembly -Name Microsoft.Identity.Client | Format-List *
+```
+
+Each row represents one loaded instance. Compare `AssemblyVersion` and
+`LoadContext`. Check `IsDefault` because context names can repeat. No rows
+means no match at snapshot time. A match does not identify the command that
+used the assembly. Compare files separately in a clean process with
+`Get-DPModuleDll`.
+
 ## Run the safe issue repro tests
 
 The safe repro task prepares the built module output and runs integration tests

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#400](https://github.com/SamErde/DLLPickle/issues/400) adds
+  [Get-DPLoadedAssembly](docs/DLLPickle/Get-DPLoadedAssembly.md) to inspect
+  assembly versions, load contexts and locations in the current process.
+
 - [#398](https://github.com/SamErde/DLLPickle/issues/398) changes
   [Find-DLLInPSModulePath](docs/DLLPickle/Find-DLLInPSModulePath.md).
   Explicit `-FileName` searches without a product filter. Add

@@ -76,6 +76,11 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
 - `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release)
   compares MSAL versions in
   candidates. Its pipeline resolves names again.
+- [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md) (unreleased) shows
+  assembly instances after imports in the affected process. Two modules can
+  isolate identical versions in different contexts. Use `IsDefault` to identify
+  the runtime default even if another context has the same name. A loaded
+  instance does not identify the command that used it.
 - `Test-DPLibraryConflict` checks known conflicts among loaded modules.
 
 See [Troubleshooting](Troubleshooting.md) for named and explicit-path examples.

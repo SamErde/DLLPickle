@@ -98,6 +98,22 @@ Use [Check module locations](Troubleshooting.md#check-module-locations) to compa
 
 Unreleased `main` matches the exact PowerShell minor and CLR major (7.4/8, 7.5/9, 7.6/10). Preload rejects mismatches and undeclared lines including 7.7. The proposed 3.0.0 changes still require qualification and release approval. Loader mappings and CI pins alone cannot establish current Microsoft support.
 
+## Inspect assemblies after imports
+
+If the development command [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md)
+is already available, run it **in the affected process**. Gallery 2.4.0 does
+not include it. Keep the separate #343 service retry free of DLLPickle.
+
+```powershell
+Get-DPLoadedAssembly -Name Microsoft.Identity.Client | Format-List *
+```
+
+Each row represents one loaded instance. Compare `AssemblyVersion` and
+`LoadContext`. Check `IsDefault` because context names can repeat. No rows
+means no match at snapshot time. A match does not identify the command that
+used the assembly. Compare files separately in a clean process with
+`Get-DPModuleDll`.
+
 ## Documentation
 
 - [Getting started](index.md#getting-started)
