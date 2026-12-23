@@ -14,37 +14,16 @@ function Get-DPDllFile {
         [switch]$LegacyFilter
     )
 
-    # The MSAL summary historically combines provider filtering with PowerShell equality.
-    # A provider filter could discard case variants before the new command compares names.
-    $NativeScan = !$LegacyFilter -and !$IsWindows -and $ModuleBase -match '[*?]'
-    $Options = @{}
-    if ($LegacyFilter) {
-        $Options.Filter = $FileName
-    } else {
-        # Inherited Depth, Filter or Exclude values can silently hide matching files.
+    $Search = @{ LiteralPath = $ModuleBase }
+    if (!$LegacyFilter) {
         $PSDefaultParameterValues = @{ Disabled = $true }
-        # A Unix directory name containing :: can otherwise be parsed as a provider name.
-        if (!$NativeScan) { $ModuleBase = "FileSystem::$ModuleBase" }
     }
     & {
-        if ($NativeScan) {
-            # Even with -LiteralPath, recursive provider normalization can select a
-            # matching Unix sibling. Enumerate the native path before obtaining UnixStat.
-            $Enumeration = [IO.EnumerationOptions]@{
-                RecurseSubdirectories = $true
-                IgnoreInaccessible    = $false
-                AttributesToSkip      = [IO.FileAttributes]::ReparsePoint
-            }
-            foreach ($File in [IO.DirectoryInfo]::new($ModuleBase).EnumerateFiles('*', $Enumeration)) {
-                if (!$File.Name.Equals($FileName, [StringComparison]::OrdinalIgnoreCase)) { continue }
-                $Item = Get-Item -LiteralPath "FileSystem::$($File.FullName)" -Force -ErrorAction Stop
-                if (!$File.FullName.Equals($Item.FullName, [StringComparison]::Ordinal)) {
-                    throw "Cannot inspect the literal file '$($File.FullName)'."
-                }
-                $Item
-            }
+        if ($LegacyFilter) {
+            # The MSAL summary historically combines provider filtering with PowerShell equality.
+            Get-ChildItem @Search -File -Filter $FileName -Recurse -Force -FollowSymlink:$false
         } else {
-            Get-ChildItem -LiteralPath $ModuleBase -File -Recurse -Force -FollowSymlink:$false @Options
+            Get-DPInstallationFile @Search
         }
     } |
         ForEach-Object {
@@ -54,8 +33,17 @@ function Get-DPDllFile {
             } elseif (!$_.Name.Equals($FileName, [StringComparison]::OrdinalIgnoreCase)) { return }
 
             # On Unix, -File includes pipes and devices. Reading their metadata can block.
-            if (!$IsWindows) {
-                $Kind = $_.UnixStat.ItemType
+            if (!$IsWindows -and !$LegacyFilter -and $_.FullName.Contains('\')) {
+                if (!(Test-DPUnixRegularFile -LiteralPath $_.FullName)) { return }
+            } elseif (!$IsWindows) {
+                $Item = $_
+                if (!$LegacyFilter) {
+                    $Item = Get-Item -LiteralPath "FileSystem::$($_.FullName)" -Force -ErrorAction Stop
+                    if (!$_.FullName.Equals($Item.FullName, [StringComparison]::Ordinal)) {
+                        throw "Cannot inspect the literal file '$($_.FullName)'."
+                    }
+                }
+                $Kind = $Item.UnixStat.ItemType
                 if ($null -eq $Kind) {
                     Write-Error "Cannot determine file type for '$($_.FullName)'." -Category ReadError -TargetObject $_.FullName
                     return

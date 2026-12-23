@@ -9,6 +9,8 @@ function Get-DPModuleDll {
     A missing or inaccessible installation produces a nonterminating error. Use -ErrorAction Stop for
     complete results and -Verbose to see successful searches without a match.
     Searches skip linked files and directory links. On Unix only regular files are inspected.
+    For a Unix path containing a literal backslash, the system test utility must be available
+    at /usr/bin/test or /bin/test to verify the file type.
     If selected installations overlap, the closest module base owns the file, then the first name
     in ordinal order. An inaccessible assembly identity raises a read error and leaves the file visible
     unless you use -ErrorAction Stop. A native DLL has no managed identity.
@@ -57,13 +59,17 @@ function Get-DPModuleDll {
     )
 
     begin {
+        $CandidateOptions = @{}
+        if ($PSBoundParameters.ContainsKey('ErrorAction')) {
+            $CandidateOptions.ErrorAction = $PSBoundParameters.ErrorAction
+        }
         $ByPath = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
         $Results = [System.Collections.Generic.List[object]]::new()
     }
 
     process {
         $Modules = if ($PSCmdlet.ParameterSetName -eq 'Name') {
-            Get-ModuleImportCandidate -Name $ModuleName
+            Get-ModuleImportCandidate -Name $ModuleName @CandidateOptions
         } else {
             $InputObject
         }

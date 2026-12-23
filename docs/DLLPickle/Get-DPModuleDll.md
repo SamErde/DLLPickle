@@ -115,7 +115,9 @@ A locked file can produce a read error and a row with unavailable assembly
 metadata. An inaccessible installation produces an error instead of a successful
 no-match message.
 The search skips linked files and directory links. On Unix it ignores pipes,
-devices and other non-regular entries. If the file type cannot be determined,
+devices and other non-regular entries. For Unix paths containing a literal
+backslash, the command uses the system `test` utility at `/usr/bin/test` or
+`/bin/test` to check the file type. If the file type cannot be determined,
 the search reports a read error. Use real installation paths.
 The command rejects linked installation bases and linked module directories
 above version folders.
