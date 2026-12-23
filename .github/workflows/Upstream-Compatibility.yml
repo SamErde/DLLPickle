@@ -11,9 +11,10 @@ on:
   schedule:
     - cron: "34 8 * * *"
   pull_request:
-    # No path filter: always trigger on PRs to main so the "Validate upstream compatibility tooling"
-    # required check always reports. The job is gated below by `pr-changes` — skipped (== passing
-    # required check) on PRs that don't touch the tooling/policy paths.
+    # No path filter: Detect tooling/policy changes reports on every PR to main.
+    # Required Validate upstream compatibility implementation skips only when detection
+    # explicitly finds no relevant paths. The Validate upstream compatibility tooling
+    # aggregate always reports and is temporarily advisory under #404.
     branches: [main]
 
 permissions:
