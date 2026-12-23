@@ -908,4 +908,34 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
         $Other.ProductName | Should -BeExactly ' '
         $Other.ProductVersion | Should -BeExactly 'preview'
     }
+
+    It 'scans each literal installation without substituting a matching sibling' {
+        $Fixture = [IO.Directory]::CreateTempSubdirectory('dp-siblings-')
+        try {
+            # On Unix each spelling matches the other as a pattern, in either listing order.
+            $Roots = if ($IsWindows) { 'Root[x]', 'Rootx' } else { 'Root*', 'Root?' }
+            # Select Root[x] before creating Rootx so Windows module discovery cannot
+            # resolve its brackets as a pattern. Scan only after both installations exist.
+            $Modules = foreach ($Root in $Roots) {
+                $Base = [IO.Path]::Combine($Fixture.FullName, $Root, 'DPSibling', '1.0.0')
+                $null = [IO.Directory]::CreateDirectory("$Base/lib")
+                [IO.File]::WriteAllText("$Base/DPSibling.psd1", "@{ ModuleVersion = '1.0.0' }")
+                [IO.File]::WriteAllText("$Base/lib/Peer.dll", $Root)
+                $Path = [WildcardPattern]::Escape("$Base/DPSibling.psd1")
+                $Selected = @(Get-Module -ListAvailable -Name "FileSystem::$Path" -ErrorAction Stop)
+                $Selected.Count | Should -Be 1
+                $Selected[0].ModuleBase | Should -BeExactly $Base
+                $Selected[0]
+            }
+            foreach ($Module in $Modules) {
+                $Base = $Module.ModuleBase
+                $Rows = @($Module | Get-DPModuleDll -FileName Peer.dll -ErrorAction Stop)
+                $Rows.Count | Should -Be 1
+                $Rows[0].FullName | Should -BeExactly ([IO.Path]::Combine($Base, 'lib', 'Peer.dll'))
+                $Rows[0].RelativePath | Should -BeExactly ([IO.Path]::Combine('lib', 'Peer.dll'))
+            }
+        } finally {
+            $Fixture.Delete($true)
+        }
+    }
 }

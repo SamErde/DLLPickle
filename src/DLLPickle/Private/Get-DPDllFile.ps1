@@ -16,6 +16,7 @@ function Get-DPDllFile {
 
     # The MSAL summary historically combines provider filtering with PowerShell equality.
     # A provider filter could discard case variants before the new command compares names.
+    $NativeScan = !$LegacyFilter -and !$IsWindows -and $ModuleBase -match '[*?]'
     $Options = @{}
     if ($LegacyFilter) {
         $Options.Filter = $FileName
@@ -23,9 +24,29 @@ function Get-DPDllFile {
         # Inherited Depth, Filter or Exclude values can silently hide matching files.
         $PSDefaultParameterValues = @{ Disabled = $true }
         # A Unix directory name containing :: can otherwise be parsed as a provider name.
-        $ModuleBase = "FileSystem::$ModuleBase"
+        if (!$NativeScan) { $ModuleBase = "FileSystem::$ModuleBase" }
     }
-    Get-ChildItem -LiteralPath $ModuleBase -File -Recurse -Force -FollowSymlink:$false @Options |
+    & {
+        if ($NativeScan) {
+            # Even with -LiteralPath, recursive provider normalization can select a
+            # matching Unix sibling. Enumerate the native path before obtaining UnixStat.
+            $Enumeration = [IO.EnumerationOptions]@{
+                RecurseSubdirectories = $true
+                IgnoreInaccessible    = $false
+                AttributesToSkip      = [IO.FileAttributes]::ReparsePoint
+            }
+            foreach ($File in [IO.DirectoryInfo]::new($ModuleBase).EnumerateFiles('*', $Enumeration)) {
+                if (!$File.Name.Equals($FileName, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                $Item = Get-Item -LiteralPath "FileSystem::$($File.FullName)" -Force -ErrorAction Stop
+                if (!$File.FullName.Equals($Item.FullName, [StringComparison]::Ordinal)) {
+                    throw "Cannot inspect the literal file '$($File.FullName)'."
+                }
+                $Item
+            }
+        } else {
+            Get-ChildItem -LiteralPath $ModuleBase -File -Recurse -Force -FollowSymlink:$false @Options
+        }
+    } |
         ForEach-Object {
             if ($_.LinkTarget) { return }
             if ($LegacyFilter) {
