@@ -34,13 +34,18 @@ Find DLL files in module paths, filtered by product metadata.
 
 Estimates the import candidate for a given module name.
 
+### [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md)
+
+Lists matching DLL files in selected installations (unreleased).
+
 ### [Get-ModulesWithDependency](DLLPickle/Get-ModulesWithDependency.md)
 
 Finds installed PowerShell modules that have a common file dependency.
 
 ### [Get-ModulesWithVersionSortedIdentityClient](DLLPickle/Get-ModulesWithVersionSortedIdentityClient.md)
 
-Gets modules and sorts them by packaged `Microsoft.Identity.Client.dll` version.
+Summarizes packaged `Microsoft.Identity.Client.dll` versions by candidate.
+Deprecated in the next release.
 
 ### [Import-DPLibrary](DLLPickle/Import-DPLibrary.md)
 

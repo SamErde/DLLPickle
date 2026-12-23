@@ -25,6 +25,10 @@ Get-ModuleImportOrder [[-Name] <String[]>] [-ProgressAction <ActionPreference>] 
 
 This command is no longer part of the exported DLLPickle command set.
 
+On unreleased main, use [Get-DPModuleDll](Get-DPModuleDll.md) to inspect
+individual files.
+The historical replacement below is deprecated in the next release.
+
 Use `Get-ModulesWithVersionSortedIdentityClient` to evaluate modules by packaged
 `Microsoft.Identity.Client.dll` file version. This comparison cannot establish a safe
 import order. Use `Get-ModuleImportCandidate` to estimate which installation
@@ -97,6 +101,8 @@ Historical output details are retained for reference only.
 This page is intentionally retained to avoid breaking older external links.
 
 ## RELATED LINKS
+
+[Get-DPModuleDll](Get-DPModuleDll.md)
 
 [Get-ModulesWithVersionSortedIdentityClient](Get-ModulesWithVersionSortedIdentityClient.md)
 

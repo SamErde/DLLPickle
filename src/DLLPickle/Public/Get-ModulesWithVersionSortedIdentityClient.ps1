@@ -4,7 +4,12 @@ function Get-ModulesWithVersionSortedIdentityClient {
     Compares the highest usable MSAL file version in each estimated module import candidate.
 
     .DESCRIPTION
+    Deprecated. Use Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll for
+    one row per file. This summary remains available throughout the first major release containing
+    Get-DPModuleDll.
+
     Searches each candidate for Microsoft.Identity.Client.dll and compares file versions numerically.
+    On Unix only regular files are inspected.
     Results are sorted by descending DLLVersion, then Name and ModuleBase. This does not predict which
     assembly will load or recommend an import order. Use -Verbose to see absent files and unusable file versions.
     A missing candidate or a candidate with only unusable file versions produces a nonterminating error.
@@ -49,8 +54,7 @@ function Get-ModulesWithVersionSortedIdentityClient {
         if (!$Names.Count) { return }
         $Candidates = Get-ModuleImportCandidate -Name $Names
         [object[]]$Results = foreach ($Module in $Candidates) {
-            $Files = Get-ChildItem -LiteralPath $Module.ModuleBase -File -Filter 'Microsoft.Identity.Client.dll' -Recurse -Force |
-                Where-Object { !$_.LinkTarget -and $_.Name -eq 'Microsoft.Identity.Client.dll' }
+            $Files = Get-DPDllFile -ModuleBase $Module.ModuleBase -FileName 'Microsoft.Identity.Client.dll' -LegacyFilter
             if (-not $Files) {
                 Write-Verbose "No 'Microsoft.Identity.Client.dll' found in $($Module.ModuleBase)."
                 continue
@@ -58,8 +62,8 @@ function Get-ModulesWithVersionSortedIdentityClient {
 
             $Highest = $null
             foreach ($File in $Files) {
-                $Version = $null
-                if (![version]::TryParse($File.VersionInfo.FileVersion, [ref]$Version)) {
+                $Version = $File.FileVersion
+                if (!$Version) {
                     Write-Verbose "Skipping '$($File.FullName)' because its file version is unusable."
                 } elseif ($Version -gt $Highest) {
                     $Highest = $Version

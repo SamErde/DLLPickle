@@ -74,14 +74,35 @@ Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
 `ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
 
 **Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
-An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
+With the deprecated MSAL summary, an array or objects piped by `Name` produce
+one row per matching candidate with its highest usable numeric file version.
 For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
 Use `-ErrorAction Stop` if you need to stop at the first error.
+
+**Next release (unreleased).** To compare individual files, use
+[Get-DPModuleDll](docs/DLLPickle/Get-DPModuleDll.md) in a separate session with
+the development module imported. Gallery 2.4.0 does not include it.
+
+```powershell
+$names = 'Az.Accounts', 'ExchangeOnlineManagement'
+Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll
+Get-Module -ListAvailable -Name Az.Accounts |
+    Get-DPModuleDll -FileName Azure.Core.dll |
+    Format-List *
+```
+
+The search skips linked files and directory links. Names select estimated
+candidates. Piped module objects preserve the exact installations you selected.
+Compare `RelativePath` and `FileVersion` for each copy. A blank version means
+the version was unavailable or could not be parsed.
 
 ### Commands
 
 - `Get-ModuleImportCandidate` estimates which installed module PowerShell might select.
-- `Get-ModulesWithVersionSortedIdentityClient` compares packaged MSAL files for those candidates.
+- `Get-DPModuleDll` (unreleased) lists non-linked copies of a named DLL in
+  selected installations.
+- `Get-ModulesWithVersionSortedIdentityClient` summarizes MSAL by candidate. It
+  is deprecated in the next release.
 - `Find-DLLInPSModulePath` searches module directories by file and product metadata. Use `-Path` for an existing Windows PowerShell module root outside `PSModulePath`.
 - `Get-ModulesWithDependency` searches installed resources using PSResourceGet file-list metadata. Missing metadata can hide matches.
 - `Test-DPLibraryConflict` checks loaded module names in the current session. The default list covers #174 only. Missing rules can leave you with no entries. An empty result cannot rule out #343 or prove compatibility.

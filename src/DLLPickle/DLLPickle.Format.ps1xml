@@ -2,6 +2,30 @@
 <Configuration>
     <ViewDefinitions>
         <View>
+            <Name>DLLPickle.ModuleDll</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.ModuleDll</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Label>ModuleName</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>ModuleVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>FileVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>RelativePath</Label></TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>ModuleName</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>ModuleVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>FileVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>RelativePath</PropertyName></TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.PSResourceInfo</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.PSResourceInfo</TypeName>

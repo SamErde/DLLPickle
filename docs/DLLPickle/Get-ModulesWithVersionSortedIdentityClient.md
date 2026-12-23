@@ -29,9 +29,23 @@ None.
 
 ## DESCRIPTION
 
+**Deprecated in the next release.** This summary remains available throughout
+the first major release containing [Get-DPModuleDll](Get-DPModuleDll.md).
+To migrate, replace `Get-ModulesWithVersionSortedIdentityClient -Name $names`
+with
+`Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll`.
+Read `ModuleName` and `FileVersion` in place of `Name` and `DLLVersion`.
+Allow several rows per installation. If every matching file has an unusable
+version, the summary
+reports an error and `-ErrorAction Stop` terminates the command. The inventory
+keeps those files
+with null `FileVersion` values. It skips linked files and directory links.
+Avoid importing a module once per file.
+
 On unreleased main, searches each distinct estimated import candidate for
 `Microsoft.Identity.Client.dll` (MSAL). It compares file versions numerically,
 so 6.10 ranks above 6.9. Linked files and directory links are excluded.
+On Unix only regular files are inspected.
 Missing candidates or candidates with only unusable versions produce
 nonterminating errors. Other candidates still contribute results unless you
 use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL
@@ -121,6 +135,8 @@ This is evidence about installed files. It cannot predict which assembly will
 load, establish a safe import order or guarantee a successful connection.
 
 ## RELATED LINKS
+
+[Get-DPModuleDll](Get-DPModuleDll.md)
 
 [Get-ModuleImportCandidate](Get-ModuleImportCandidate.md)
 
