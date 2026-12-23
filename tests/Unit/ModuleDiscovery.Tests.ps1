@@ -1092,4 +1092,90 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
         }
         Get-Module DPVersionTie | Should -BeNullOrEmpty
     }
+
+    It 'keeps explicit error actions for candidate and installation errors under Write-Error defaults' {
+        $Base = Initialize-TestInstallation $First DPStaleDefault
+        $Stale = Get-Module -ListAvailable -Name DPStaleDefault
+        $Peer = Get-Module -ListAvailable -Name DPAlpha
+        Rename-Item -LiteralPath "$Base/DPStaleDefault.psd1" -NewName old.psd1
+
+        & (Get-Module DLLPickle) {
+            param($Stale, $Peer)
+
+            $PSDefaultParameterValues = @{ 'Write-Error:ErrorAction' = 'Ignore' }
+            { Get-DPModuleDll -ModuleName DPMissingDefault, DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*DPMissingDefault*'
+            { Get-DPModuleDll -ModuleName 'DP*', DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*literal module name*'
+            { $Stale, $Peer | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*DPStaleDefault*'
+            $PSDefaultParameterValues['Write-Error:ErrorAction'] | Should -Be 'Ignore'
+
+            $PSDefaultParameterValues['Write-Error:ErrorAction'] = 'Stop'
+            $Names = @(Get-DPModuleDll -ModuleName DPMissingDefault, 'DP*', DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+            $Names.Count | Should -Be 3
+            $Names[0].TargetObject | Should -BeExactly DPMissingDefault
+            $Names[1].TargetObject | Should -BeExactly 'DP*'
+            $Names[2].ModuleName | Should -BeExactly DPAlpha
+            $Files = @($Stale, $Peer | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+            $Files.Count | Should -Be 2
+            $Files[0].TargetObject.Name | Should -BeExactly DPStaleDefault
+            $Files[1].ModuleName | Should -BeExactly DPAlpha
+            $PSDefaultParameterValues['Write-Error:ErrorAction'] | Should -Be 'Stop'
+        } $Stale $Peer
+    }
+
+    It 'rechecks a buffered named candidate before inspecting it' {
+        $Base = Initialize-TestInstallation $First DPBuffered
+        Initialize-TestLibrary $Base '7.0.0.0'
+        $Path = [IO.Path]::Combine($Base, 'DPBuffered.psd1')
+        # Both candidates have been selected when enumeration of the first starts.
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Alpha } {
+            [IO.File]::Move($Path, "$Path.saved")
+            [IO.DirectoryInfo]::new($LiteralPath).EnumerateFileSystemInfos()
+        }
+        $Records = @(Get-DPModuleDll -ModuleName DPAlpha, DPBuffered -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+        $Records.Count | Should -Be 2
+        @($Records | Where-Object ModuleName -EQ DPBuffered).Count | Should -Be 0
+        $Records[0].TargetObject.Name | Should -BeExactly DPBuffered
+        $Records[0].ToString() | Should -Match 'No usable installation'
+        $Records[1].ModuleName | Should -BeExactly DPAlpha
+        [IO.File]::Move("$Path.saved", $Path)
+        { Get-DPModuleDll -ModuleName DPAlpha, DPBuffered -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+            Should -Throw '*DPBuffered*'
+        Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Base } -Exactly -Times 0
+    }
+
+    It 'reports a queued directory replaced by a link before descent' {
+        $Base = Initialize-TestInstallation $First DPQueued
+        $Queued = [IO.Directory]::CreateDirectory("$Base/queued").FullName
+        $Trigger = [IO.Directory]::CreateDirectory("$Base/trigger").FullName
+        $Outside = [IO.Directory]::CreateDirectory("$Second/unselected").FullName
+        Initialize-TestLibrary $Outside '9.0.0.0'
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+
+        # The stack pops trigger first. Replace its queued sibling deterministically.
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Base } {
+            [IO.DirectoryInfo]::new($Queued)
+            [IO.DirectoryInfo]::new($Trigger)
+        }
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Trigger } {
+            [IO.Directory]::Move($Queued, "$Queued.saved")
+            $null = New-Item -Path $Queued -ItemType $LinkType -Target $Outside -ErrorAction Stop
+        }
+        $Records = @(Get-DPModuleDll -ModuleName DPQueued, DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+        @($Records | Where-Object ModuleName -EQ DPQueued).Count | Should -Be 0
+        $Records.Count | Should -Be 2
+        $Records[0].TargetObject | Should -BeExactly $Base
+        $Records[0].ToString() | Should -Match 'Directory changed'
+        $Records[1].ModuleName | Should -BeExactly DPAlpha
+
+        $Link = [IO.DirectoryInfo]::new($Queued)
+        $Link.LinkTarget | Should -Not -BeNullOrEmpty
+        $Link.Delete()
+        [IO.Directory]::Move("$Queued.saved", $Queued)
+        { Get-DPModuleDll -ModuleName DPQueued, DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+            Should -Throw '*Directory changed*'
+        Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Queued } -Exactly -Times 0
+    }
 }

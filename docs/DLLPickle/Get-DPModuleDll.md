@@ -24,7 +24,7 @@ Get-DPModuleDll -InputObject <PSModuleInfo> -FileName <string> [<CommonParameter
 Use module names to estimate which installation PowerShell might import.
 Use the pipeline to inspect specific installations, including older copies.
 The command reads files on disk without importing the selected modules or
-loading their DLLs.
+loading their DLLs. Keep the selected installations stable during inspection.
 A file version cannot establish runtime binding, compatibility or a safe import
 order.
 

@@ -28,7 +28,12 @@ function Get-DPDllFile {
             $Pending = [System.Collections.Generic.Stack[string]]::new()
             $Pending.Push($Search.LiteralPath)
             while ($Pending.Count) {
-                foreach ($Entry in (Get-DPInstallationEntry -LiteralPath $Pending.Pop())) {
+                # A directory can change after its parent was enumerated.
+                $Directory = [IO.DirectoryInfo]::new($Pending.Pop())
+                if (!$Directory.Exists -or $Directory.LinkTarget) {
+                    throw "Directory changed or became unavailable during inspection: '$($Directory.FullName)'."
+                }
+                foreach ($Entry in (Get-DPInstallationEntry -LiteralPath $Directory.FullName)) {
                     if ($Entry -is [IO.DirectoryInfo]) {
                         if (!$Entry.LinkTarget) { $Pending.Push($Entry.FullName) }
                     } else {

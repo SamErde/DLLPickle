@@ -5,6 +5,7 @@ function Get-DPModuleDll {
 
     .DESCRIPTION
     Returns one row per distinct matching path without importing the selected modules or loading their DLLs.
+    Keep the selected installations stable during inspection.
     Results sort by descending numeric file version (unknown last), then module name and full path.
     A missing or inaccessible installation produces a nonterminating error. Use -ErrorAction Stop for
     complete results and -Verbose to see successful searches without a match.
@@ -60,6 +61,8 @@ function Get-DPModuleDll {
     )
 
     begin {
+        # Public parameters are bound. Keep internal defaults from overriding error handling.
+        $PSDefaultParameterValues = @{ Disabled = $true }
         $CandidateOptions = @{}
         if ($PSBoundParameters.ContainsKey('ErrorAction')) {
             $CandidateOptions.ErrorAction = $PSBoundParameters.ErrorAction
@@ -80,18 +83,17 @@ function Get-DPModuleDll {
             $ModuleBase = $Module.PSBase.ModuleBase
             $Name = $Module.PSBase.Name
             $ModuleVersion = $Module.PSBase.Version
-            if ($PSCmdlet.ParameterSetName -eq 'Installation') {
-                $Path = $Module.PSBase.Path
-                $Base = if ($ModuleBase -and [IO.Path]::IsPathFullyQualified($ModuleBase)) { [IO.DirectoryInfo]::new($ModuleBase) }
-                $Version = $null
-                if (![string]::Equals($Module.ModuleBase, $ModuleBase, [StringComparison]::Ordinal) -or
-                    ![string]::Equals($Module.Path, $Path, [StringComparison]::Ordinal) -or
-                    !$Base.Exists -or !$Base.Parent -or $Base.LinkTarget -or
-                    ([version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget) -or
-                    !$Path -or ![IO.Path]::IsPathFullyQualified($Path) -or ![IO.File]::Exists($Path)) {
-                    Write-Error "No usable installation of '$Name' at '$ModuleBase'." -Category ObjectNotFound -TargetObject $Module
-                    continue
-                }
+            # A named candidate can go stale while earlier installations are scanned.
+            $Path = $Module.PSBase.Path
+            $Base = if ($ModuleBase -and [IO.Path]::IsPathFullyQualified($ModuleBase)) { [IO.DirectoryInfo]::new($ModuleBase) }
+            $Version = $null
+            if (![string]::Equals($Module.ModuleBase, $ModuleBase, [StringComparison]::Ordinal) -or
+                ![string]::Equals($Module.Path, $Path, [StringComparison]::Ordinal) -or
+                !$Base.Exists -or !$Base.Parent -or $Base.LinkTarget -or
+                ([version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget) -or
+                !$Path -or ![IO.Path]::IsPathFullyQualified($Path) -or ![IO.File]::Exists($Path)) {
+                Write-Error "No usable installation of '$Name' at '$ModuleBase'." -Category ObjectNotFound -TargetObject $Module
+                continue
             }
             try {
                 $Files = Get-DPDllFile -ModuleBase $ModuleBase -FileName $FileName -ErrorAction Stop
