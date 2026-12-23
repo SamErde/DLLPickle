@@ -68,7 +68,8 @@ try {
 }
 ```
 
-`Import-DPModuleProfile` uses the same preload operation as `Import-DPLibrary`. The default order is unchanged. Live compatibility remains unverified.
+`Import-DPModuleProfile` uses the same preload operation as `Import-DPLibrary`. The
+default order is unchanged. Live compatibility remains unverified.
 
 1. `ExchangeOnlineManagement`
 1. `MicrosoftTeams`
@@ -110,7 +111,8 @@ Inspect the actual installations and the commands that won name collisions.
 
 ### -ModuleName
 
-Supply ordered literal module names or paths. Blank entries, wildcards and case-insensitive duplicates are rejected before preload.
+Supply ordered literal module names or paths. Blank entries, wildcards and
+case-insensitive duplicates are rejected before preload.
 
 ```yaml
 Type: String[]

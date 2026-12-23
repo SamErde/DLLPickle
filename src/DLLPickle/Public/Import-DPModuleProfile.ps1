@@ -241,11 +241,26 @@ function Import-DPModuleProfile {
                 $Imported = @(& $View {
                         param($ImportCommand, $Request, $Reload, $Bindings)
                         $PSDefaultParameterValues = @{ Disabled = $true }
-                        foreach ($Command in Get-Command -ListImported -CommandType Function, Filter, Alias, Cmdlet) {
-                            if (-not $Bindings.ContainsKey($Command.Name)) {
-                                $Bindings[$Command.Name] = $Command
+                        # CommandInfo is mutable. Freeze the effective PowerShell winner's
+                        # values before any initializer can change it in place.
+                        & {
+                            param($Snapshot)
+                            $PSModuleAutoLoadingPreference = 'None'
+                            $Types = [Management.Automation.CommandTypes]'Alias, Function, Filter, Cmdlet'
+                            foreach ($Command in Microsoft.PowerShell.Core\Get-Command -ListImported -CommandType $Types) {
+                                $Name = $Command.Name
+                                if ($Snapshot.ContainsKey($Name)) { continue }
+                                $Winner = $ExecutionContext.InvokeCommand.GetCommand($Name, $Types)
+                                if (-not $Winner) { throw "Cannot verify the existing command '$Name'." }
+                                $Snapshot[$Name] = @{
+                                    CommandType = $Winner.CommandType
+                                    Definition  = $Winner.Definition
+                                    Path        = $Winner.Module.Path
+                                    Version     = $Winner.Module.Version
+                                    Guid        = $Winner.Module.Guid
+                                }
                             }
-                        }
+                        } $Bindings
                         & $ImportCommand -Name $Request -Global -NoClobber -PassThru -Force:$Reload -ErrorAction Stop
                     } $Importer $Target $Force $Before)
                 if ($Imported.Count -ne 1 -or $Imported[0] -isnot [Management.Automation.PSModuleInfo]) {
@@ -275,7 +290,7 @@ function Import-DPModuleProfile {
                 }
                 $Result.Path = $ModuleInfo.Path
                 $Result.Version = $ModuleInfo.Version.ToString()
-                $Result.CommandConflicts = [string[]]@(Get-DPHiddenCommand -View $View -ModuleInfo $ModuleInfo -Before $Before)
+                $Result.CommandConflicts = [string[]]@(Get-DPHiddenCommand -View $View -ModuleInfo $ModuleInfo -Before $Before -Reload:$Force)
                 if ($Result.CommandConflicts.Count) {
                     $Result.Status = 'ImportedWithConflicts'
                 }

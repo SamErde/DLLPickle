@@ -166,8 +166,10 @@ The next major version keeps this default import order. Live compatibility remai
 Preview the operation with `Import-DPModuleProfile -WhatIf`. The profile shares the
 standalone preload plan and imports each module globally with `-NoClobber`.
 Module code can change commands, and imports can hide executables on PATH.
-The profile stops on detected displacement without rolling back the import. An `ImportedWithConflicts` row lists hidden exports in `CommandConflicts`.
-Check the winners with `Get-Command -ListImported`. If `Az.Accounts` is imported first, it can load an older Azure
+The profile stops on detected displacement without rolling back the import. An
+`ImportedWithConflicts` row lists hidden exports in `CommandConflicts`.
+Check the winners with `Get-Command -ListImported`. If `Az.Accounts` is imported
+first, it can load an older Azure
 identity stack before Microsoft Graph and recreate
 the `UserProvidedTokenCredential.GetTokenAsync` type identity failure.
 
@@ -207,7 +209,8 @@ if (!$rows.Count -or $rows.Status -contains 'Failed') {
 
 For ordered service imports on unreleased `main`, use the profile instead. It terminates
 before importing services when preload fails or returns no usable rows. Gallery 2.4.0
-can continue after failed rows. See [profile error handling](DLLPickle/Import-DPModuleProfile.md#description).
+can continue after failed rows. See
+[profile error handling](DLLPickle/Import-DPModuleProfile.md#description).
 Retry in a fresh process because loaded assemblies and native search path changes can remain.
 
 ```powershell
@@ -257,7 +260,11 @@ warnings. DLLPickle initialization can already have checked for updates.
 Reference inspection uses metadata only. When metadata cannot be read, verbose
 output identifies incomplete edges and ordering uses the remaining information.
 
-On unreleased main, `Import-DPLibrary` checks at the end of preload and `Import-DPModuleProfile` checks after successful imports. Automatic warnings share one attempt per ID until reload. After later imports, run `Find-DPModuleConflict` or, on Gallery 2.4.0, `Test-DPLibraryConflict -Verbose`. A name match alone cannot diagnose the failure.
+On unreleased main, `Import-DPLibrary` checks at the end of preload and
+`Import-DPModuleProfile` checks after successful imports. Automatic warnings share
+one attempt per ID until reload. After later imports, run `Find-DPModuleConflict`
+or, on Gallery 2.4.0, `Test-DPLibraryConflict -Verbose`. A name match alone cannot
+diagnose the failure.
 
 **Workaround:** use the two modules in **separate PowerShell processes** — for example, run `Get-EXO*`
 work in one `pwsh` (or a `Start-Job` background job) and `Az.Storage` work in another. A separate

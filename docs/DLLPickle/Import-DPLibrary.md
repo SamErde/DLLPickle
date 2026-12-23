@@ -164,7 +164,8 @@ on failed rows even when you omit `-ShowLoaderExceptions`.
 
 For the next major version, add `Runtime Provided` to any list of accepted statuses.
 Gallery 2.4.0 can report this case as `Already Loaded`. A successful result cannot
-guarantee usable types or prevent a later conflict. See [profile errors](Import-DPModuleProfile.md#description)
+guarantee usable types or prevent a later conflict. See
+[profile errors](Import-DPModuleProfile.md#description)
 for the separate behavior of ordered service imports. Retry in a new process.
 
 ## NOTES

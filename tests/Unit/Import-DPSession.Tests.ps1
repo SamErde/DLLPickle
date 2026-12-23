@@ -200,6 +200,8 @@ Describe 'Importing into a clean session' -Tag Unit {
     }
 
     It 'confirms each operation once and preserves warning eligibility after No' {
+        # Count actual decisions without relying on localized prompt text or console redirection.
+        # Each unique marker must remain unread immediately after its corresponding answer.
         $Text = Invoke-SessionFixture {
             Import-Module "$Root/Service.psm1" -Global
             Set-Content $Catalog '[{"id":"warn","modules":["Service","DLLPickle"]}]'
@@ -208,18 +210,21 @@ Describe 'Importing into a clean session' -Tag Unit {
             $null = Import-DPModuleProfile $Service -WhatIf @Quiet -WarningVariable ProfilePreview
             if ($Preview.Count -or $ProfilePreview.Count) { throw 'Unexpected automatic preview warning' }
             $Rows = @(Import-DPLibrary -Confirm @Quiet -WarningVariable Declined)
+            if ([Console]::ReadLine() -cne 'D1') { throw 'Expected one decision before D1' }
             if ($Rows.Count -or $Declined.Count -or $env:PATH -cne $Before) { throw 'Declined library ran' }
             $Rows = @(Import-DPModuleProfile $Service -Confirm @Quiet -WarningVariable Declined)
+            if ([Console]::ReadLine() -cne 'D2') { throw 'Expected one decision before D2' }
             if ($Rows.Count -or $Declined.Count -or $env:PATH -cne $Before -or
                 $Identity -in [AppDomain]::CurrentDomain.GetAssemblies().GetName().Name) { throw 'Declined profile ran' }
             $Rows = @(Import-DPModuleProfile $Service -Confirm @Quiet -WarningVariable First)
+            if ([Console]::ReadLine() -cne 'D3') { throw 'Expected one decision before D3' }
             if ($Rows.Count -ne 2 -or $First.Count -ne 1 -or $env:PATH -ceq $Before) { throw 'Approval failed' }
             $Rows = @(Import-DPLibrary -Confirm @Quiet -WarningVariable Later)
+            if ([Console]::ReadLine() -cne 'D4') { throw 'Expected one decision before D4' }
             if ($Rows.Count -ne 1 -or $Later.Count) { throw 'Repeated warning or missing load' }
             'CONFIRM_OK'
-        } -Answer (@('n', 'n', 'y', 'y') -join [Environment]::NewLine)
+        } -Answer (@('n', 'D1', 'n', 'D2', 'y', 'D3', 'y', 'D4') -join [Environment]::NewLine)
         $Text | Should -Match 'CONFIRM_OK'
-        [regex]::Matches($Text, 'Are you sure').Count | Should -Be 4
     }
 
     It 'recognizes global exports even when a private helper has the same name' {
@@ -318,6 +323,104 @@ Describe 'Importing into a clean session' -Tag Unit {
             'WINNER_OK'
         }
         $Text | Should -Match 'WINNER_OK'
+    }
+
+    It 'stops when a zero-export initializer replaces an unrelated function' {
+        $Text = Invoke-SessionFixture {
+            function global:Get-Existing { "prior" }
+            Set-Content $Service 'function global:Get-Existing { "replacement" }
+                Export-ModuleMember'
+            Set-Content "$Root/Later.psm1" 'Export-ModuleMember'
+            $Rows = [Collections.Generic.List[object]]::new()
+            try {
+                Import-DPModuleProfile $Service, "$Root/Later.psm1" | ForEach-Object { $Rows.Add($_) }
+            } catch {
+                $Failure = $_
+            }
+            if ((Get-Existing) -ne 'replacement') { throw 'The fixture did not change the global binding' }
+            if ($Rows.Count -ne 2 -or $Rows[1].Status -ne 'Failed' -or (Get-Module Later) -or
+                $Failure.Exception.Data['DLLPickle.FailedResult'].Error -notmatch 'Get-Existing') {
+                throw 'Expected displacement to fail before the next import'
+            }
+            'UNRELATED_OK'
+        }
+        $Text | Should -Match 'UNRELATED_OK'
+    }
+
+    It 'detects in-place function mutation before a same-name export' {
+        $Text = Invoke-SessionFixture {
+            function global:Get-Existing { "prior" }
+            Set-Content $Service 'function global:Get-Existing { "replacement" }
+                function Get-Existing { "export" }
+                Export-ModuleMember -Function Get-Existing'
+            Set-Content "$Root/Later.psm1" 'Export-ModuleMember'
+            $Rows = [Collections.Generic.List[object]]::new()
+            try {
+                Import-DPModuleProfile $Service, "$Root/Later.psm1" | ForEach-Object { $Rows.Add($_) }
+            } catch {
+                $Failure = $_
+            }
+            if ((Get-Existing) -ne 'replacement') { throw 'The fixture did not change the global binding' }
+            if ($Rows.Count -ne 2 -or $Rows[1].Status -ne 'Failed' -or (Get-Module Later) -or
+                $Failure.Exception.Data['DLLPickle.FailedResult'].Error -notmatch 'Get-Existing') {
+                throw 'Expected displacement to fail before the next import'
+            }
+            'MUTATION_OK'
+        }
+        $Text | Should -Match 'MUTATION_OK'
+    }
+
+    It 'stops when a zero-export initializer shadows an application' {
+        $Text = Invoke-SessionFixture {
+            $Search = "$Root/Commands"
+            $null = New-Item $Search -ItemType Directory
+            $App = if ($IsWindows) { "$Search/Get-NativeExample.exe" } else { "$Search/Get-NativeExample" }
+            Copy-Item -LiteralPath ([Environment]::ProcessPath) -Destination $App
+            if (-not $IsWindows) { [IO.File]::SetUnixFileMode($App, [IO.File]::GetUnixFileMode([Environment]::ProcessPath)) }
+            $env:PATH = $Search + [IO.Path]::PathSeparator + $env:PATH
+            $Prior = $ExecutionContext.InvokeCommand.GetCommand('Get-NativeExample', 'All')
+            if ($Prior.CommandType -ne 'Application') { throw 'Missing application fixture' }
+            Set-Content "$Root/Later.psm1" 'Export-ModuleMember'
+            Set-Content $Service 'function global:Get-NativeExample { "replacement" }
+                Export-ModuleMember'
+            try {
+                Import-DPModuleProfile $Service, "$Root/Later.psm1" | Out-Null
+            } catch {
+                $Failure = $_
+            }
+            if ((Get-NativeExample) -ne 'replacement') { throw 'Did not install replacement' }
+            if ((Get-Module Later) -or $Failure.Exception.Data['DLLPickle.FailedResult'].Error -notmatch 'Application') {
+                throw 'Missed a PATH shadow from a zero-export module'
+            }
+            'NATIVE_INIT_OK'
+        }
+        $Text | Should -Match 'NATIVE_INIT_OK'
+    }
+
+    It 'detects an initializer masking its own exported function' {
+        $Text = Invoke-SessionFixture {
+            Set-Content "$Root/Later.psm1" 'Export-ModuleMember'
+            Set-Content $Service 'function global:Get-Existing { "replacement" }
+                function Get-Existing { "export" }
+                Export-ModuleMember -Function Get-Existing'
+            foreach ($Reload in $false, $true) {
+                $Failure = $null
+                $Rows = [Collections.Generic.List[object]]::new()
+                try {
+                    Import-DPModuleProfile $Service, "$Root/Later.psm1" -Force:$Reload | ForEach-Object { $Rows.Add($_) }
+                } catch {
+                    $Failure = $_
+                }
+                $Export = (Get-Module Service).ExportedCommands['Get-Existing']
+                if ((Get-Existing) -ne 'replacement' -or $Export.Definition -notmatch 'export') { throw 'Missing different definitions' }
+                if ($Rows.Count -ne 2 -or $Rows[1].Status -ne 'Failed' -or (Get-Module Later) -or
+                    $Failure.Exception.Data['DLLPickle.FailedResult'].Error -notmatch 'Get-Existing') {
+                    throw 'Accepted another implementation from the same installation'
+                }
+            }
+            'SELF_OK'
+        }
+        $Text | Should -Match 'SELF_OK'
     }
 
     It 'stops on shadowing an application or script but allows a pre-existing PowerShell winner' {

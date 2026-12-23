@@ -1,4 +1,6 @@
-# Migrating from Import-DPBaseProfile
+---
+title: Migrating from Import-DPBaseProfile
+---
 
 ## Description
 
