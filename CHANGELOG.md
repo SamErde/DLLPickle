@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Aligned the offline scanner and CI with the exact .NET SDK 10.0.405 pin in `global.json` and made scanner builds fail on any package index refresh error. The four Noble package updates landed separately in #363.
 - Working on updates to replace PlatyPS documentation creation with the new Microsoft.PowerShell.PlatyPS module. (PRs and other help would be welcomed!)
 - [#373](https://github.com/SamErde/DLLPickle/issues/373) holds all releases before checkout during the 3.0.0 transition. Keep the legacy publisher and NuGet auto-approval workflow disabled. See [Architecture §8](docs/Architecture.md#81-release-sequence).
 - Documented the unresolved review-thread maintenance workflow so review threads are not resolved as a substitute for code, test, or documentation changes (GAP-010).

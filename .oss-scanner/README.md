@@ -21,13 +21,16 @@ test evidence.
 
 The image uses `global.json`, `build/build-tool-versions.json`, and
 `build/powershell-test-matrix.json`. Update the SDK image tag and digest
-when `global.json` changes; setup rejects a mismatch. Runtime archives use the
-matrix checksums and the existing stock-PowerShell provisioner. Each runtime has
-its own fresh processes and explicit module path.
+when `global.json` changes. CI reads the SDK from that file and scanner setup
+rejects a mismatch. Runtime archives use the matrix checksums and the existing
+stock-PowerShell provisioner. Each runtime has its own fresh processes and
+explicit module path.
 
 The Dockerfile also pins its direct OS package versions. Review those pins with
-base-image updates; expired package versions fail the build rather than silently
-selecting replacements. Dependency feeds and transitive OS packages remain
+base-image updates. In a disposable Linux x64 container from the pinned image,
+run `apt-get update --error-on=any` and inspect `apt-cache policy` for each
+direct dependency before a cold build. Index errors and unavailable exact
+versions fail the build. Dependency feeds and transitive OS packages remain
 external inputs, so these pins are not a claim of bit-for-bit reproducibility.
 
 Source is at `/src`; the built module is at `/src/module/DLLPickle`. Tools and
