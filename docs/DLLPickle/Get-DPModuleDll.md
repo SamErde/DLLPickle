@@ -9,7 +9,8 @@ title: Get-DPModuleDll
 
 ## SYNOPSIS
 
-Compare copies of a DLL in selected module installations. Available on unreleased main. Gallery 2.4.0 does not include this command.
+Compare copies of a DLL in selected module installations. Available on
+unreleased main. Gallery 2.4.0 does not include this command.
 
 ## SYNTAX
 
@@ -22,8 +23,10 @@ Get-DPModuleDll -InputObject <PSModuleInfo> -FileName <string> [<CommonParameter
 
 Use module names to estimate which installation PowerShell might import.
 Use the pipeline to inspect specific installations, including older copies.
-The command reads files on disk without importing the selected modules or loading their DLLs.
-A file version cannot establish runtime binding, compatibility or a safe import order.
+The command reads files on disk without importing the selected modules or
+loading their DLLs.
+A file version cannot establish runtime binding, compatibility or a safe import
+order.
 
 ## EXAMPLES
 
@@ -34,7 +37,8 @@ $names = 'Az.Accounts', 'ExchangeOnlineManagement'
 Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll
 ```
 
-Compare `FileVersion` and `RelativePath`. Copies in `netCore` and `netFramework` produce separate rows even when their versions match.
+Compare `FileVersion` and `RelativePath`. Copies in `netCore` and `netFramework`
+produce separate rows even when their versions match.
 
 ### Inspect another DLL across installed versions
 
@@ -44,7 +48,8 @@ Get-Module -ListAvailable -Name Az.Accounts |
     Format-List *
 ```
 
-Use `FullName` to locate the file. If no installations enter the pipeline, check the output of `Get-Module` first.
+Use `FullName` to locate the file. If no installations enter the pipeline, check
+the output of `Get-Module` first.
 
 ### Inspect the installation already selected
 
@@ -53,22 +58,27 @@ Get-ModuleImportCandidate -Name ExchangeOnlineManagement -ErrorAction Stop |
     Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
 ```
 
-The pipeline preserves the selected folder. A missing or inaccessible installation raises a nonterminating error by default.
-Use `-ErrorAction Stop` for completeness and `-Verbose` to see successful searches with no matching files.
+The pipeline preserves the selected folder. A missing or inaccessible
+installation raises a nonterminating error by default.
+Use `-ErrorAction Stop` for completeness and `-Verbose` to see successful
+searches with no matching files.
 
 ## PARAMETERS
 
 ### -ModuleName
 
-Literal module names. [Get-ModuleImportCandidate](Get-ModuleImportCandidate.md) estimates the highest version in the first eligible search root for each name.
+Literal module names. [Get-ModuleImportCandidate](Get-ModuleImportCandidate.md)
+estimates the highest version in the first eligible search root for each name.
 
 ### -InputObject
 
-A file-backed module supplied directly or by value from the pipeline. The command inspects its installation without looking up the name again.
+A file-backed module supplied directly or by value from the pipeline. The
+command inspects its installation without looking up the name again.
 
 ### -FileName
 
-A literal DLL filename including the extension. Matching ignores case and product metadata. Paths and wildcard patterns are invalid.
+A literal DLL filename including the extension. Matching ignores case and
+product metadata. Paths and wildcard patterns are invalid.
 
 ## INPUTS
 
@@ -78,8 +88,11 @@ System.Management.Automation.PSModuleInfo
 
 ### DLLPickle.ModuleDll
 
-One row per distinct matching path. If installations overlap, the closest selected module directory takes precedence. Ties use the first module name in ordinal order.
-Rows sort by descending numeric file version with unknown versions last, then by module name and full path in ordinal order.
+One row per distinct matching path, excluding linked files and directory links.
+If installations overlap, the closest selected module directory takes
+precedence. Ties use the first module name in ordinal order.
+Rows sort by descending numeric file version with unknown versions last, then by
+module name and full path in ordinal order.
 
 | Fields | Meaning |
 | --- | --- |
@@ -89,13 +102,27 @@ Rows sort by descending numeric file version with unknown versions last, then by
 | ProductName, ProductVersion | Product metadata from the file |
 | AssemblyName, AssemblyVersion | Managed assembly identity, when available |
 
-`ModuleVersion`, `FileVersion` and `AssemblyVersion` are System.Version values. Other fields contain strings. Missing metadata and unparseable typed versions are null. A native DLL can have a file version without a managed assembly identity.
+`ModuleVersion`, `FileVersion` and `AssemblyVersion` are System.Version values.
+Other fields contain strings. Missing metadata and unparseable typed versions
+are null. A native DLL can have a file version without a managed assembly
+identity.
 
-A locked file can produce a read error and a row with unavailable assembly metadata. An inaccessible installation produces an error instead of a successful no-match message.
-The search skips linked files and directory links. Use real installation paths. The command rejects linked installation bases and linked module directories above version folders.
+If the search cannot check whether differently cased paths refer to one file,
+it reports a read error and keeps the unconfirmed paths separate.
+
+A locked file can produce a read error and a row with unavailable assembly
+metadata. An inaccessible installation produces an error instead of a successful
+no-match message.
+The search skips linked files and directory links. Use real installation paths.
+The command rejects linked installation bases and linked module directories
+above version folders.
 
 ## NOTES
 
-The [deprecated MSAL summary](Get-ModulesWithVersionSortedIdentityClient.md) reselects candidates by name and returns the highest usable MSAL file version per matching candidate.
-Keep using it for scripts that require a single summary per candidate until you adapt them to multiple file rows.
-It remains available throughout the first major release containing `Get-DPModuleDll`.
+The [deprecated MSAL summary](Get-ModulesWithVersionSortedIdentityClient.md)
+reselects candidates by name and returns the highest usable MSAL file version
+per matching candidate.
+Keep using it for scripts that require a single summary per candidate until you
+adapt them to multiple file rows.
+It remains available throughout the first major release containing
+`Get-DPModuleDll`.

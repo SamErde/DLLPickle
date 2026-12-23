@@ -514,7 +514,7 @@ Describe 'Module discovery' {
         $Records.Message -join ' ' | Should -Match 'No .*Nothing.dll.*DPAbsentFile'
 
         Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
-            if ($Path -or @($LiteralPath).Count -ne 1 -or $LiteralPath[0] -cne $Alpha -or $FollowSymlink) {
+            if ($Path -or @($LiteralPath).Count -ne 1 -or $LiteralPath[0] -cne "FileSystem::$Alpha" -or $FollowSymlink) {
                 throw 'Recursive search escaped the candidate'
             }
             Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
@@ -544,7 +544,7 @@ Describe 'Module discovery' {
         Move-Item -LiteralPath $Redirect -Destination "$TestDrive/savedVersion"
         $null = New-Item -Path $Redirect -ItemType $LinkType -Target "$TestDrive/savedVersion"
         Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
-            if ($LiteralPath[0] -cne $Alpha) { throw 'Invalid recursion' }
+            if ($LiteralPath[0] -cne "FileSystem::$Alpha") { throw 'Invalid recursion' }
             Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
         }
         $Selections += Get-ModuleImportCandidate DPAlpha
@@ -558,7 +558,7 @@ Describe 'Module discovery' {
 
     It 'reports an inaccessible installation without claiming a successful empty search' {
         $Base = Initialize-TestInstallation $First DPDenied
-        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse -and $LiteralPath[0] -eq $Base } {
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse -and $LiteralPath[0] -eq "FileSystem::$Base" } {
             throw [UnauthorizedAccessException]::new('Access denied')
         }
         $Records = @(Get-DPModuleDll -ModuleName DPDenied, DPAlpha -FileName Microsoft.Identity.Client.dll -Verbose -ErrorVariable Problems -ErrorAction SilentlyContinue 4>&1)
@@ -650,7 +650,7 @@ Describe 'Module discovery' {
         }.GetNewClosure()
         $Selected | Add-Member -MemberType ScriptProperty -Name ModuleBase -Value $Getter -Force
         Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
-            if ($LiteralPath[0] -cne $Alpha) { throw 'Unexpected search' }
+            if ($LiteralPath[0] -cne "FileSystem::$Alpha") { throw 'Unexpected search' }
             Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
         }
         $Row = $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
@@ -671,6 +671,119 @@ Describe 'Module discovery' {
             $Rows[0].ModuleName | Should -BeExactly DPInner
             $Rows[0].ModuleBase | Should -BeExactly $Nested
             $Rows[0].RelativePath | Should -BeExactly Microsoft.Identity.Client.dll
+        }
+    }
+
+    It 'ignores inherited enumeration filters and depth when inspecting an exact filename' {
+        $Base = Initialize-TestInstallation $First DPDefaults
+        Initialize-TestLibrary "$Base/a/b" '7.2.0.0'
+        $Rows = @(& (Get-Module DLLPickle) {
+                $PSDefaultParameterValues = @{
+                    'Get-ChildItem:Depth' = 0
+                    'Get-ChildItem:Filter' = '*.txt'
+                }
+                Get-DPModuleDll -ModuleName DPDefaults -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+            })
+        $Rows.Count | Should -Be 1
+        $Rows[0].ModuleBase | Should -BeExactly $Base
+    }
+
+    It 'inspects a literal provider-like installation path while returning native paths' {
+        $Folder = if ($IsWindows) { 'real folder' } else { 'real::folder' }
+        $Base = [IO.Directory]::CreateDirectory("$TestDrive/$Folder/DPLiteral/1.0.0").FullName
+        [IO.File]::WriteAllText("$Base/DPLiteral.psd1", "@{ ModuleVersion = '1.0.0' }")
+        $File = [IO.Path]::Combine($Base, 'Shared.dll')
+        [IO.File]::WriteAllText($File, 'non-managed')
+        $Selected = Get-Module -Name "FileSystem::$Base/DPLiteral.psd1" -ListAvailable -ErrorAction Stop
+        $Selected.ModuleBase | Should -BeExactly $Base
+        $Row = $Selected | Get-DPModuleDll -FileName Shared.dll -ErrorAction Stop
+        $Row.ModuleBase | Should -BeExactly $Base
+        $Row.FullName | Should -BeExactly $File
+    }
+
+    It 'reports one read error for an overlapping locked path in either order' {
+        $Outer = Initialize-TestInstallation $First DPOuterLock
+        $Nested = Initialize-TestInstallation $Outer DPInnerLock
+        Initialize-TestLibrary $Nested '7.0.0.0'
+        $Parent = Get-Module -ListAvailable -Name DPOuterLock
+        $Child = Get-Module -ListAvailable -Name "$Nested/DPInnerLock.psd1"
+        $Path = Join-Path $Nested Microsoft.Identity.Client.dll
+        $Lock = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $Forward = @($Parent, $Child | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+            $Reverse = @($Child, $Parent | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+            foreach ($Records in $Forward, $Reverse) {
+                $Records.Count | Should -Be 2
+                $Records[0].TargetObject | Should -BeExactly $Path
+                $Records[1].ModuleBase | Should -BeExactly $Nested
+            }
+        } finally {
+            $Lock.Dispose()
+        }
+    }
+
+    It 'collapses case aliases of an installation while preserving separate directory entries' {
+        $Upper = Join-Path $TestDrive InstallRoot
+        $Lower = Join-Path $TestDrive installroot
+        $Base = Initialize-TestInstallation $Upper DPAlias
+        Initialize-TestLibrary $Base '8.0.0.0'
+        $Distinct = ![IO.Directory]::Exists($Lower)
+        if ($Distinct) {
+            $SecondBase = Initialize-TestInstallation $Lower DPAlias
+            Initialize-TestLibrary $SecondBase '8.0.0.0'
+        }
+        $One = Get-Module -ListAvailable -Name "$Upper/DPAlias/1.0.0/DPAlias.psd1"
+        $Two = Get-Module -ListAvailable -Name "$Lower/DPAlias/1.0.0/DPAlias.psd1"
+        $One.ModuleBase | Should -BeExactly $Base
+        $Two.Name | Should -BeExactly DPAlias
+        $Forward = @($One, $Two | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        $Reverse = @($Two, $One | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        $Forward.Count | Should -Be (1 + [int]$Distinct)
+        $Forward.FullName | Should -BeExactly $Reverse.FullName
+    }
+
+    It 'retains accessible peers if a case comparison cannot list the parent' {
+        $Parent = [IO.Directory]::CreateDirectory("$TestDrive/limited").FullName
+        $FirstPath = Initialize-TestInstallation "$Parent/Upper" DPLimited
+        $SecondPath = "$Parent/upper/DPLimited/1.0.0"
+        Initialize-TestLibrary $FirstPath '2.0.0.0'
+        $Distinct = ![IO.Directory]::Exists($SecondPath)
+        if ($Distinct) {
+            $null = Initialize-TestInstallation "$Parent/upper" DPLimited
+            Initialize-TestLibrary $SecondPath '2.0.0.0'
+        }
+        $One = Get-Module -ListAvailable -Name "$FirstPath/DPLimited.psd1"
+        $Two = Get-Module -ListAvailable -Name "$SecondPath/DPLimited.psd1"
+        $AlphaModule = Get-ModuleImportCandidate DPAlpha
+        $Pair = $One, $Two, $AlphaModule
+        $Available = $Pair | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+        $Available.Count | Should -Be (2 + [int]$Distinct)
+        $Available.ModuleName | Should -Contain DPAlpha
+        $Available.ModuleName | Should -Contain DPLimited
+        if ($IsWindows -or $One.ModuleBase -ceq $Two.ModuleBase) { return }
+        $Mode = [IO.File]::GetUnixFileMode($Parent)
+        try {
+            [IO.File]::SetUnixFileMode($Parent, [IO.UnixFileMode]::UserExecute)
+            $Denied = try {
+                $null = [IO.Directory]::GetDirectories($Parent)
+                $false
+            } catch [UnauthorizedAccessException] {
+                $true
+            }
+            if (!$Denied) {
+                # A privileged process can still list this parent. Verify ordinary deduplication.
+                $Readable = $Pair | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+                $Readable.FullName | Should -BeExactly $Available.FullName
+                return
+            }
+            $Rows = @($Pair | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue -ErrorVariable Problems)
+            $Rows.Count | Should -Be 3
+            $Rows.ModuleName | Should -Contain DPAlpha
+            $Rows.ModuleName | Should -Contain DPLimited
+            $Problems[-1].ToString() | Should -Match 'compare'
+            { $One, $Two | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*compare*'
+        } finally {
+            [IO.File]::SetUnixFileMode($Parent, $Mode)
         }
     }
 }

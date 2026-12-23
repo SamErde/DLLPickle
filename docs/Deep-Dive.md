@@ -67,8 +67,11 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
   Supply `-Path` for other module roots. Known roots help classify scope.
 - `Get-ModulesWithDependency` searches PSResourceGet file-list metadata.
 - `Get-ModuleImportCandidate` estimates which named module would import.
-- [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased) compares every copy of a named DLL within estimated candidates or exact installations supplied through the pipeline.
-- `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release) compares MSAL versions in
+- [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased) compares
+  individual copies of a named DLL within estimated candidates or exact
+  installations supplied through the pipeline.
+- `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release)
+  compares MSAL versions in
   candidates. Its pipeline resolves names again.
 - `Test-DPLibraryConflict` checks known conflicts among loaded modules.
 

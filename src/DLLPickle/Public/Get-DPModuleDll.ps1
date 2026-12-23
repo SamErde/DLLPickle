@@ -32,7 +32,7 @@ function Get-DPModuleDll {
 
     .EXAMPLE
     Get-DPModuleDll -ModuleName Az.Accounts, ExchangeOnlineManagement -FileName Microsoft.Identity.Client.dll
-    Compare every MSAL copy in the estimated import candidates.
+    Compare individual MSAL copies in the estimated import candidates.
 
     .EXAMPLE
     Get-Module -ListAvailable -Name Az.Accounts | Get-DPModuleDll -FileName Azure.Core.dll | Format-List *
@@ -57,7 +57,8 @@ function Get-DPModuleDll {
     )
 
     begin {
-        $ByPath = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+        $ByPath = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::OrdinalIgnoreCase)
+        $Results = [System.Collections.Generic.List[object]]::new()
     }
 
     process {
@@ -96,10 +97,38 @@ function Get-DPModuleDll {
                 continue
             }
             foreach ($File in $Files) {
-                # Nested selections can reach the same file. Prefer the closest base, then the ordinal name.
-                $Previous = $ByPath[$File.FullName]
-                if ($Previous -and ($Previous.ModuleBase.Length -gt $ModuleBase.Length -or
-                        ($Previous.ModuleBase.Length -eq $ModuleBase.Length -and [string]::CompareOrdinal($Previous.ModuleName, $Name) -le 0))) {
+                if (!$ByPath.ContainsKey($File.FullName)) {
+                    $ByPath[$File.FullName] = [System.Collections.Generic.List[object]]::new()
+                }
+                $PathGroup = $ByPath[$File.FullName]
+                $Previous = $null
+                foreach ($Row in $PathGroup) {
+                    try {
+                        $Alias = Test-DPDllPathAlias -Left $Row.FullName -Right $File.FullName
+                    } catch [IO.IOException], [UnauthorizedAccessException] {
+                        # The files may be readable even if a parent directory is not listable.
+                        Write-Error "Cannot compare '$($Row.FullName)' and '$($File.FullName)': $_" -Category ReadError -TargetObject $File.FullName
+                        continue
+                    }
+                    if ($Alias) {
+                        $Previous = $Row
+                        break
+                    }
+                }
+
+                $RelativePath = [IO.Path]::GetRelativePath($ModuleBase, $File.FullName)
+                if ($Previous) {
+                    # Prefer the closest base, then ordinal name and spelling. Reuse the file metadata.
+                    $Order = $ModuleBase.Length.CompareTo($Previous.ModuleBase.Length)
+                    if (!$Order) { $Order = [string]::CompareOrdinal($Previous.ModuleName, $Name) }
+                    if (!$Order) { $Order = [string]::CompareOrdinal($Previous.FullName, $File.FullName) }
+                    if ($Order -gt 0) {
+                        $Previous.ModuleName = $Name
+                        $Previous.ModuleVersion = $ModuleVersion
+                        $Previous.ModuleBase = $ModuleBase
+                        $Previous.RelativePath = $RelativePath
+                        $Previous.FullName = $File.FullName
+                    }
                     continue
                 }
                 $Info = $File.VersionInfo
@@ -112,13 +141,13 @@ function Get-DPModuleDll {
                     Write-Error "Cannot read assembly identity for '$($File.FullName)': $_" -Category ReadError -TargetObject $File.FullName
                     $null
                 }
-                $ByPath[$File.FullName] = [pscustomobject]@{
+                $Row = [pscustomobject]@{
                     PSTypeName      = 'DLLPickle.ModuleDll'
                     ModuleName      = $Name
                     ModuleVersion   = $ModuleVersion
                     ModuleBase      = $ModuleBase
                     FileName        = $File.Name
-                    RelativePath    = [IO.Path]::GetRelativePath($ModuleBase, $File.FullName)
+                    RelativePath    = $RelativePath
                     FullName        = $File.FullName
                     FileVersion     = $File.FileVersion
                     FileVersionRaw  = $Info.FileVersion
@@ -127,13 +156,14 @@ function Get-DPModuleDll {
                     AssemblyName    = $Identity.Name
                     AssemblyVersion = $Identity.Version
                 }
+                $PathGroup.Add($Row)
+                $Results.Add($Row)
             }
         }
     }
 
     end {
-        [object[]]$Results = @($ByPath.Values)
-        [array]::Sort[object]($Results, [Comparison[object]] {
+        $Results.Sort([Comparison[object]] {
                 param($Left, $Right)
                 $Order = [System.Collections.Comparer]::DefaultInvariant.Compare($Right.FileVersion, $Left.FileVersion)
                 if ($Order) { return $Order }

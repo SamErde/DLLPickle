@@ -25,7 +25,8 @@ Get-ModuleImportOrder [[-Name] <String[]>] [-ProgressAction <ActionPreference>] 
 
 This command is no longer part of the exported DLLPickle command set.
 
-On unreleased main, use [Get-DPModuleDll](Get-DPModuleDll.md) to inspect every matching file.
+On unreleased main, use [Get-DPModuleDll](Get-DPModuleDll.md) to inspect
+individual files.
 The historical replacement below is deprecated in the next release.
 
 Use `Get-ModulesWithVersionSortedIdentityClient` to evaluate modules by packaged
