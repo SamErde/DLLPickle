@@ -54,7 +54,9 @@ module instance. Preview and refusal leave that opportunity available.
 
 ### Inspect installed copies
 
-Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed,
+substitute your module names below. Stop if import fails.
 
 ```powershell
 Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop

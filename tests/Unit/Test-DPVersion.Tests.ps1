@@ -7,6 +7,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
     It 'uses a bounded non-redirecting HTTP transport for both sources' {
         $Handler = New-DPUpdateHttpHandler
         try {
+            (Get-Command New-DPUpdateHttpHandler).OutputType.Type | Should -Contain ([Net.Http.HttpClientHandler])
             $Handler.AllowAutoRedirect | Should -BeFalse
             $Handler.UseCookies | Should -BeFalse
             $Handler.UseProxy | Should -BeTrue
@@ -22,10 +23,10 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
         Enable-BlockedUpdateProxy
         Add-Type -Path "$PSScriptRoot/../UpdateFixtureHandler.cs"
         function Initialize-OfflineHandler {
-            Mock New-DPUpdateHttpHandler { [UpdateFixtureHandler]::new() }
+            Mock New-DPUpdateHttpHandler { [DLLPickle.Tests.UpdateFixtureHandler]::new($FixtureState) }
             $Probe = New-DPUpdateHttpHandler
             try {
-                $Probe | Should -BeOfType ([UpdateFixtureHandler])
+                $Probe | Should -BeOfType ([DLLPickle.Tests.UpdateFixtureHandler])
             } finally {
                 $Probe.Dispose()
             }
@@ -36,9 +37,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
 
         Mock Invoke-RestMethod { throw 'Unexpected legacy transport' }
 
-        [UpdateFixtureHandler]::Requests.Clear()
-        [UpdateFixtureHandler]::Gallery = $null
-        [UpdateFixtureHandler]::GitHub = $null
+        $FixtureState = [DLLPickle.Tests.UpdateFixtureState]::new()
     }
 
     AfterAll {
@@ -69,7 +68,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             }
 
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = '<feed><entry><properties><Version>1.1.0</Version></properties></entry></feed>'
+            $FixtureState.Gallery = '<feed><entry><properties><Version>1.1.0</Version></properties></entry></feed>'
         }
 
         It 'Returns successful result from PowerShell Gallery' {
@@ -79,6 +78,9 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             $Result.Source | Should -Be 'PowerShellGallery'
             $Result.CurrentVersion.ToString() | Should -Be '1.0.0'
             $Result.LatestVersion.ToString() | Should -Be '1.1.0'
+            $FixtureState.Requests.Count | Should -Be 1
+            $FixtureState.Requests[0].AbsoluteUri | Should -BeExactly 'https://www.powershellgallery.com/api/v2/Packages?$filter=Id%20eq%20''DLLPickle''%20and%20IsLatestVersion'
+            ([Collections.IList]$FixtureState.Requests).IsReadOnly | Should -BeTrue
             $Result.LatestVersionString | Should -Be '1.1.0'
             $Result.IsUpdateAvailable | Should -BeTrue
             $Result.IncludePrerelease | Should -BeFalse
@@ -92,8 +94,8 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             }
 
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = '<feed><entry><properties><Version>1.2.0-beta.1</Version></properties></entry></feed>'
-            [UpdateFixtureHandler]::GitHub = '[{"tag_name":"v1.1.0","draft":false,"prerelease":false}]'
+            $FixtureState.Gallery = '<feed><entry><properties><Version>1.2.0-beta.1</Version></properties></entry></feed>'
+            $FixtureState.GitHub = '[{"tag_name":"v1.1.0","draft":false,"prerelease":false}]'
         }
 
         It 'Ignores prerelease and falls back to GitHub stable version' {
@@ -114,7 +116,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             }
 
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = '<feed><entry><properties><Version>1.2.0-beta.1</Version></properties></entry></feed>'
+            $FixtureState.Gallery = '<feed><entry><properties><Version>1.2.0-beta.1</Version></properties></entry></feed>'
         }
 
         It 'Returns the prerelease version when explicitly requested' {
@@ -123,6 +125,8 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             $Result.IsSuccess | Should -BeTrue
             $Result.Source | Should -Be 'PowerShellGallery'
             $Result.LatestVersion.ToString() | Should -Be '1.2.0'
+            $FixtureState.Requests.Count | Should -Be 1
+            $FixtureState.Requests[0].AbsoluteUri | Should -BeExactly 'https://www.powershellgallery.com/api/v2/Packages?$filter=Id%20eq%20''DLLPickle''%20and%20IsAbsoluteLatestVersion'
             $Result.LatestVersionString | Should -Be '1.2.0-beta.1'
             $Result.IsPrerelease | Should -BeTrue
             $Result.IncludePrerelease | Should -BeTrue
@@ -166,17 +170,17 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
 <entry><properties><Listed>false</Listed><child><properties><Version>98.0.0</Version></properties></child></properties></entry>
 <entry><properties><Version>97.0.0</Version></properties><content><properties><Version>96.0.0</Version></properties></content></entry>
 "@
-            [UpdateFixtureHandler]::Gallery = "<feed>$Invalid<entry><content><properties><Version>2.0.0</Version></properties></content></entry></feed>"
+            $FixtureState.Gallery = "<feed>$Invalid<entry><content><properties><Version>2.0.0</Version></properties></content></entry></feed>"
             (Test-DPVersion).LatestVersionString | Should -BeExactly '2.0.0'
-            [UpdateFixtureHandler]::Gallery = "<feed>$Invalid</feed>"
-            [UpdateFixtureHandler]::GitHub = '[{"tag_name":"v3.0.0","draft":false,"prerelease":false}]'
+            $FixtureState.Gallery = "<feed>$Invalid</feed>"
+            $FixtureState.GitHub = '[{"tag_name":"v3.0.0","draft":false,"prerelease":false}]'
             (Test-DPVersion).Source | Should -BeExactly 'GitHub'
         }
 
         It 'ignores lower four-part versions when the highest installation is unambiguous' {
             Mock Get-Module { $Versions }
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = '<properties><Version>2.5.0</Version></properties>'
+            $FixtureState.Gallery = '<properties><Version>2.5.0</Version></properties>'
             $Versions = @(
                 [PSCustomObject]@{ Version = [version]'1.0.0.1' }
                 [PSCustomObject]@{ Version = [version]'2.4.0' }
@@ -205,7 +209,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
                 '{"tag_name":"invalid"}'
             )
             foreach ($Order in 1, 2) {
-                [UpdateFixtureHandler]::GitHub = '[' + ($Records -join ',') + ']'
+                $FixtureState.GitHub = '[' + ($Records -join ',') + ']'
                 $Result = Test-DPVersion
                 $Result.CurrentVersion.ToString() | Should -Be '2.0.0'
                 $Result.LatestVersionString | Should -BeExactly '2.10.0+build-tag'
@@ -220,7 +224,7 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
                 }
             }
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = @"
+            $FixtureState.Gallery = @"
 <feed xmlns:d="urn:sample">
   <entry><properties><d:Version>1.0.0</d:Version></properties></entry>
   <entry><properties><d:Version>2.0.0</d:Version><d:IsPrerelease>false</d:IsPrerelease></properties></entry>
@@ -232,13 +236,13 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
             $Result.CurrentVersionString | Should -BeExactly '2.0.0-rc.10'
             $Result.LatestVersionString | Should -Be '2.0.0'
             $Result.IsUpdateAvailable | Should -BeTrue
-            [UpdateFixtureHandler]::Requests.Count | Should -Be 1
+            $FixtureState.Requests.Count | Should -Be 1
         }
 
         It 'ignores unlisted, unrelated and malformed Gallery records' {
             Mock Get-Module { [PSCustomObject]@{ Version = [version]'2.0.0' } }
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = @"
+            $FixtureState.Gallery = @"
 <feed>
   <entry><properties><Version>3.0.0</Version><Id>AnotherModule</Id></properties></entry>
   <entry><properties><Version>4.0.0</Version><Listed>false</Listed></properties></entry>
@@ -260,25 +264,28 @@ Describe 'Test-DPVersion' -Tag 'Unit' {
         ) {
             Mock Get-Module { [PSCustomObject]@{ Version = [version]'1.0.0' } }
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = $Body
-            [UpdateFixtureHandler]::GitHub = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false}]'
+            $FixtureState.Gallery = $Body
+            $FixtureState.GitHub = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false}]'
             $Clock = [Diagnostics.Stopwatch]::StartNew()
             $Result = Test-DPVersion
             $Clock.Elapsed.TotalSeconds | Should -BeLessThan 10
             $Result.Source | Should -BeExactly 'GitHub'
-            if ($Case -eq 'drip') { [UpdateFixtureHandler]::Writes | Should -BeGreaterThan 1 }
+            if ($Case -eq 'drip') { $FixtureState.Writes | Should -BeGreaterThan 1 }
         }
 
         It 'bounds a stalled Gallery request and uses the GitHub fallback' {
             Mock Get-Module { [PSCustomObject]@{ Version = [version]'1.0.0' } }
             Initialize-OfflineHandler
-            [UpdateFixtureHandler]::Gallery = 'stall'
-            [UpdateFixtureHandler]::GitHub = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false}]'
+            $FixtureState.Writes | Should -Be 0
+            $FixtureState.Cancelled | Should -BeFalse
+            $FixtureState.Gallery = 'stall'
+            $FixtureState.GitHub = '[{"tag_name":"v2.0.0","draft":false,"prerelease":false}]'
             $Clock = [Diagnostics.Stopwatch]::StartNew()
             $Result = Test-DPVersion -ErrorAction SilentlyContinue
             $Clock.Elapsed.TotalSeconds | Should -BeLessThan 10
-            [UpdateFixtureHandler]::Cancelled | Should -BeTrue
-            [UpdateFixtureHandler]::Requests.Host | Should -Be @('www.powershellgallery.com', 'api.github.com')
+            $FixtureState.Cancelled | Should -BeTrue
+            $FixtureState.Requests.Host | Should -Be @('www.powershellgallery.com', 'api.github.com')
+            $FixtureState.Requests[1].AbsoluteUri | Should -BeExactly 'https://api.github.com/repos/SamErde/DLLPickle/releases?per_page=100'
             $Result.LatestVersionString | Should -BeExactly '2.0.0'
         }
     }

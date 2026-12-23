@@ -87,7 +87,9 @@ See [Set-DPConfig](DLLPickle/Set-DPConfig.md) for the differences in 2.4.0.
 
 ## Supported runtime (and Windows PowerShell 5.1)
 
-Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later. Gallery 2.4.0 can check for updates on import. Unreleased main exposes commands without an update check. It doesn't preload the bundle.
+Gallery 2.4.0 and the development module require PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. Unreleased main exposes commands
+without an update check. It doesn't preload the bundle.
 
 Outside the #343 retry, compare installed DLLPickle paths with any copy already loaded in the session you're investigating. The loaded list is empty if DLLPickle isn't imported.
 
@@ -119,7 +121,9 @@ module instance. Preview and refusal leave that opportunity available.
 
 ### Check module locations
 
-Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later.
+Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed,
+substitute your module names below. Stop if import fails.
 
 ```powershell
 Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop

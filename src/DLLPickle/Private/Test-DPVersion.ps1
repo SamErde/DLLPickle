@@ -1,6 +1,7 @@
 ﻿function New-DPUpdateHttpHandler {
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only constructs an in-memory HTTP handler. No request is sent here.')]
     [CmdletBinding()]
+    [OutputType([Net.Http.HttpClientHandler])]
     param()
 
     $Handler = [Net.Http.HttpClientHandler]::new()

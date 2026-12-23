@@ -85,9 +85,10 @@ Set-DPConfig -Reset -PassThru -ErrorAction Stop
 Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
-Replaces saved preferences with defaults. Main disables checks, enables the logo and
-excludes no DLLs. Gallery 2.4.0 enables both preferences. After this write, 2.4.0 reads the empty list as `null`
-in JSON output and unreleased main shows `[]`.
+Replaces saved preferences with defaults. Main disables checks, enables the
+logo and excludes no DLLs. Gallery 2.4.0 enables both preferences. After this
+write, 2.4.0 reads the empty list as `null` in JSON output and unreleased main
+shows `[]`.
 
 ### EXAMPLE 3
 
@@ -113,12 +114,14 @@ and return the effective preferences.
 
 ### -CheckForUpdates
 
-On main, enable one check at the first approved preload per module instance.
+On main, enable one attempt at the first approved preload per module instance.
 A failed lookup counts as the attempt. Gallery 2.4.0 can check on import.
+Omitting this parameter preserves a valid saved value unless you reset.
+A reset or missing value defaults to false on main and true in Gallery 2.4.0.
 
 ```yaml
 Type: System.Boolean
-DefaultValue: Existing value or false on reset or if missing
+DefaultValue: Saved value, otherwise false on main or true in Gallery 2.4.0
 SupportsWildcards: false
 Aliases: []
 ParameterSets:

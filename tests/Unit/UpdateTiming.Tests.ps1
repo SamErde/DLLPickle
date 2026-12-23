@@ -37,7 +37,7 @@ Describe 'Automatic update timing' -Tag Unit {
             Initialize-UpdateFixture "$PSScriptRoot/config" -Simulate
             $null = New-Item "$FixtureDirectory/DLLPickle" -ItemType Directory -Force
             Set-Content "$FixtureDirectory/DLLPickle/config.json" '{"CheckForUpdates":true,"ShowLogo":false}'
-            [UpdateFixtureHandler]::Gallery = '<properties><Version>2.0.0</Version></properties>'
+            $FixtureState.Gallery = '<properties><Version>2.0.0</Version></properties>'
 
             Import-Module $Manifest -Force
             Assert-UpdateFixture $Manifest $true
@@ -69,16 +69,16 @@ Describe 'Automatic update timing' -Tag Unit {
             $script:FixtureAttempts = 0
             Import-Module $Manifest -Force
             Assert-UpdateFixture $Manifest $true
-            [UpdateFixtureHandler]::Gallery = $null
+            $FixtureState.Gallery = $null
             $Rows = @(Import-DPLibrary -WarningAction Stop -ErrorAction Stop)
             $ProfileRows = @(Import-DPModuleProfile $Service -WarningAction Stop)
             if ($Rows.Count -ne 1 -or $ProfileRows.Count -ne 2 -or $FixtureAttempts -ne 2 -or
-                [UpdateFixtureHandler]::Requests.Count -ne 3) { throw 'Failed check retried or leaked results' }
+                $FixtureState.Requests.Count -ne 3) { throw 'Failed check retried or leaked results' }
             $script:FixtureAttempts = 0
             Remove-Module Service
             Import-Module $Manifest -Force
             Assert-UpdateFixture $Manifest $true
-            [UpdateFixtureHandler]::Gallery = '<properties><Version>3.0.0</Version></properties>'
+            $FixtureState.Gallery = '<properties><Version>3.0.0</Version></properties>'
             $Rows = @(Import-DPLibrary -WarningAction Stop -ErrorAction Stop)
             if ($Rows.Count -ne 1 -or $FixtureAttempts -ne 1) { throw 'Stopped warning interrupted preload' }
             'timing verified'

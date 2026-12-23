@@ -27,13 +27,15 @@ before any module import.
 Preview with `-WhatIf -Verbose` or approve the entire operation with `-Confirm`.
 Preview validates the runtime and bundle and shows planned PATH additions, DLL
 loads and ordered global imports. It does not run service module code or predict
-dynamic exports. Preview and refusal return no rows. Neither operation attempts an update check.
+dynamic exports. Preview and refusal return no rows. Neither operation
+attempts an update check.
 
-On main, `CheckForUpdates` defaults to false. The first approved preload
-with checks enabled through either command checks PowerShell Gallery after
-loading, with GitHub releases as fallback. A failed lookup consumes the
-attempt for that module instance. A notice compares the highest discoverable
-installed version, which can differ from the loaded copy. Nothing is installed.
+On main, `CheckForUpdates` defaults to false. With checks enabled, the first
+approved preload through either command attempts one check after loading.
+DLLPickle looks for the highest discoverable installed version, which can
+differ from the loaded copy. If it can identify that version, it queries
+PowerShell Gallery with GitHub releases as a fallback. Failed discovery or
+lookup consumes the attempt for that module instance. Nothing is installed.
 
 The profile uses global scope even when called from another module. Relative
 paths are resolved before approval. A caller's local bindings may still shadow

@@ -26,6 +26,7 @@ function Initialize-UpdateFixture {
     $script:FixtureDirectory = $Directory
     $script:FixtureAttempts = 0
     $script:FixtureSimulate = $Simulate.IsPresent
+    if ($Simulate) { $script:FixtureState = [DLLPickle.Tests.UpdateFixtureState]::new() }
     Set-Alias -Scope Script Get-DPApplicationData Get-FixtureApplicationData
     Set-Alias -Scope Script New-DPUpdateHttpHandler Get-FixtureUpdateHandler
 }
@@ -37,7 +38,7 @@ function Get-FixtureApplicationData {
 function Get-FixtureUpdateHandler {
     $script:FixtureAttempts++
     if (!$script:FixtureSimulate) { throw 'Update transport forbidden' }
-    [UpdateFixtureHandler]::new()
+    [DLLPickle.Tests.UpdateFixtureHandler]::new($script:FixtureState)
 }
 
 function Assert-UpdateFixture {
@@ -60,7 +61,7 @@ function Assert-UpdateFixture {
     } $script:FixtureDirectory
     if ($script:FixtureSimulate) {
         $Handler = & $Module { New-DPUpdateHttpHandler }
-        if ($Handler -isnot [UpdateFixtureHandler]) { throw 'Unexpected update handler' }
+        if ($Handler -isnot [DLLPickle.Tests.UpdateFixtureHandler]) { throw 'Unexpected update handler' }
         $Handler.Dispose()
     } else {
         try { & $Module { New-DPUpdateHttpHandler } } catch {
