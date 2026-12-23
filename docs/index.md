@@ -114,6 +114,17 @@ means no match at snapshot time. A match does not identify the command that
 used the assembly. Compare files separately in a clean process with
 `Get-DPModuleDll`.
 
+### Which files did the package list?
+
+On unreleased main, run
+[Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md)
+with `-FileName Microsoft.Identity.Client.dll` to list every recorded path.
+A package can list multiple copies or omit its file list entirely.
+The recorded location can be a shared root.
+[Verify the version directory](DLLPickle/Find-DPPackageFileEntry.md#check-one-installation)
+before searching with `Find-DLLInPSModulePath -Path` and `-FileName`.
+The deprecated `Get-ModulesWithDependency` summarizes the first match per resource.
+
 ## Documentation
 
 - [Getting started](index.md#getting-started)

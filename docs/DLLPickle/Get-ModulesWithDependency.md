@@ -1,11 +1,7 @@
 ---
 document type: cmdlet
-external help file: DLLPickle-Help.xml
-HelpUri: ''
 Locale: en-US
 Module Name: DLLPickle
-ms.date: 01/12/2026
-PlatyPS schema version: 2024-05-01
 title: Get-ModulesWithDependency
 ---
 
@@ -13,93 +9,82 @@ title: Get-ModulesWithDependency
 
 ## SYNOPSIS
 
-Finds installed PowerShell modules that have a common file dependency.
+Summarizes the first matching package entry per installed module.
+Deprecated on unreleased main. This command remains available throughout
+the first major release containing [Find-DPPackageFileEntry](Find-DPPackageFileEntry.md).
 
 ## SYNTAX
-
-### __AllParameterSets
 
 ```powershell
 Get-ModulesWithDependency [-FileName] <string> [<CommonParameters>]
 ```
 
-## ALIASES
-
-None.
-
 ## DESCRIPTION
 
-Requires PSResourceGet. Results depend on `Get-InstalledPSResource` and its `AdditionalMetadata.FileList` entries. Missing or incomplete metadata can omit modules. Use [Find-DLLInPSModulePath](Find-DLLInPSModulePath.md) to search files directly.
+For each request, PSResourceGet supplies the installed module records.
+The first exact matching filename in each file list wins, even if a later
+entry exists on disk. A missing list silently omits that module. A failed
+query stops before returning results from that query. An empty inventory
+returns no rows.
+
+Keep installations stable while checking files. If the recorded location
+ends in a directory named `Modules`, the command checks only its
+`<Name>/<Version>` subdirectory using the numeric module version. It
+treats other locations as direct package directories. A standard
+`Modules/<Name>/<Version>` directory must agree with the recorded module
+name and numeric version. The command never retries at the shared root. Checks reject links below the recorded location, including
+in the derived directories. Unix accepts literal colons outside drive and
+provider prefixes. Windows rejects colons in entries. Unix requires
+`/usr/bin/test` or `/bin/test` to verify regular files. A missing, unsafe or
+unreadable entry or a file without a numeric file version produces a
+nonterminating error and a null `DependencyVersion`. Use `-ErrorAction Stop`
+to stop instead.
+
+These corrections apply to development builds. Gallery 2.4.0 can match
+partial names or miss the first entry. Older downloadable XML help describes
+the earlier command surface. Use this page and the matching checkout's
+comment-based help for current behavior.
 
 ## EXAMPLES
 
-### EXAMPLE 1
+### Keep an existing summary script working (deprecated)
 
 ```powershell
-Get-ModulesWithDependency -FileName 'Microsoft.Identity.Client.dll' | Format-Table Name,Version,DependencyPath,DependencyVersion
+'Microsoft.Identity.Client.dll' | Get-ModulesWithDependency |
+    Select-Object Name, Version, DependencyPath, DependencyVersion
 ```
 
-This will format the output to show the module name, version, dependency path, and dependency version in a table.
+A package listing both Core and Desktop copies produces one summary for this
+request. Repeating the request repeats the summary.
 
-### EXAMPLE 2
+### Migrate to the complete list of recorded paths
 
 ```powershell
-Get-ModulesWithDependency -FileName 'Microsoft.Identity.Client.dll'
+Find-DPPackageFileEntry -FileName Microsoft.Identity.Client.dll |
+    Select-Object ModuleName, ModuleVersion, RelativePath, InstalledLocation
 ```
 
-This will return an array of PSResourceInfo objects for modules with the specified dependency.
+Both paths appear even if a file has disappeared. Use the replacement's
+`Package` property for the original resource. Check the files separately
+using [the installation example](Find-DPPackageFileEntry.md#check-one-installation).
 
 ## PARAMETERS
 
 ### -FileName
 
-The name of the file dependency to search for in the module's manifest file list.
-
-```yaml
-Type: System.String
-DefaultValue: ''
-SupportsWildcards: false
-Aliases: []
-ParameterSets:
-- Name: (All)
-  Position: 0
-  IsRequired: true
-  ValueFromPipeline: true
-  ValueFromPipelineByPropertyName: false
-  ValueFromRemainingArguments: false
-DontShow: false
-AcceptedValues: []
-HelpMessage: ''
-```
-
-### CommonParameters
-
-This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable,
--InformationAction, -InformationVariable, -OutBuffer, -OutVariable, -PipelineVariable,
--ProgressAction, -Verbose, -WarningAction, and -WarningVariable. For more information, see
-[about_CommonParameters](https://go.microsoft.com/fwlink/?LinkID=113216).
+One required exact leaf filename. Position 0, pipeline by value, case-insensitive.
+Wildcard characters have no special meaning.
 
 ## INPUTS
 
-### System.String
-
-The dependency filename to search for, such as `Microsoft.Identity.Client.dll`.
+System.String
 
 ## OUTPUTS
 
-### Microsoft.PowerShell.PSResourceGet.UtilClasses.PSResourceInfo[]
+Microsoft.PowerShell.PSResourceGet.UtilClasses.PSResourceInfo
 
-An array of PSResourceInfo objects
-
-Each object includes added `DependencyPath` and `DependencyVersion` properties
-for the matched file.
-
-## NOTES
-
-## RELATED LINKS
-
-[Find-DLLInPSModulePath](Find-DLLInPSModulePath.md)
-
-[Get-ModuleImportCandidate](Get-ModuleImportCandidate.md)
-
-[Get-ModulesWithVersionSortedIdentityClient](Get-ModulesWithVersionSortedIdentityClient.md)
+Each result adds `DependencyPath` and `DependencyVersion` (System.Version when
+available). The path is absolute for safe entries. Rejected input can retain
+its recorded spelling for diagnosis. Results sort by dependency version and
+then module name, both descending, within each request. A package listing
+alone cannot establish a runtime dependency.

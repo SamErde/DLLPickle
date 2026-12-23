@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#402](https://github.com/SamErde/DLLPickle/issues/402) adds
+  [Find-DPPackageFileEntry](docs/DLLPickle/Find-DPPackageFileEntry.md)
+  for all exact matches in installed package file lists. The deprecated
+  `Get-ModulesWithDependency` stays through the first major release with
+  the replacement. It checks the first exact match per resource per request.
+  Missing files produce an error and a null version. Both commands stop
+  on inventory retrieval errors.
+
 - [#400](https://github.com/SamErde/DLLPickle/issues/400) adds
   [Get-DPLoadedAssembly](docs/DLLPickle/Get-DPLoadedAssembly.md) to inspect
   assembly versions, load contexts and locations in the current process.

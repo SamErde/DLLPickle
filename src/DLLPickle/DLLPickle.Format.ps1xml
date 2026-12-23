@@ -2,6 +2,28 @@
 <Configuration>
     <ViewDefinitions>
         <View>
+            <Name>DLLPickle.PackageFileEntry</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.PackageFileEntry</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Label>ModuleName</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>ModuleVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>RelativePath</Label></TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>ModuleName</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>ModuleVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>RelativePath</PropertyName></TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.LoadedAssembly</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.LoadedAssembly</TypeName>
@@ -89,7 +111,7 @@
                                 <PropertyName>Version</PropertyName>
                             </TableColumnItem>
                             <TableColumnItem>
-                                <ScriptBlock>($_.DependencyPath.Split('\'))[-1]</ScriptBlock>
+                                <ScriptBlock>($_.DependencyPath.Split([char[]]'\/'))[-1]</ScriptBlock>
                             </TableColumnItem>
                             <TableColumnItem>
                                 <PropertyName>DependencyVersion</PropertyName>

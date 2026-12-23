@@ -44,9 +44,14 @@ Lists matching DLL files in selected installations (unreleased).
 
 Lists loaded assembly instances in the current process and their load contexts (unreleased).
 
+### [Find-DPPackageFileEntry](Find-DPPackageFileEntry.md)
+
+Lists each matching path recorded by an installed module package (unreleased).
+
 ### [Get-ModulesWithDependency](Get-ModulesWithDependency.md)
 
-Finds installed PowerShell modules that have a common file dependency.
+Summarizes the first matching entry per resource per request.
+Deprecated in the next release.
 
 ### [Get-ModulesWithVersionSortedIdentityClient](Get-ModulesWithVersionSortedIdentityClient.md)
 
