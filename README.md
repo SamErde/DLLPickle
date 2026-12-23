@@ -103,7 +103,10 @@ the version was unavailable or could not be parsed.
   selected installations.
 - `Get-ModulesWithVersionSortedIdentityClient` summarizes MSAL by candidate. It
   is deprecated in the next release.
-- `Find-DLLInPSModulePath` searches module directories by file and product metadata. Use `-Path` for an existing Windows PowerShell module root outside `PSModulePath`.
+- [Find-DLLInPSModulePath](docs/DLLPickle/Find-DLLInPSModulePath.md) searches module directories.
+  Use `-Path` for a root outside `PSModulePath`. On unreleased main, `-FileName` works
+  without product metadata. Add `-ProductName 'Microsoft Identity'` to keep the earlier
+  filter. `-NewestVersion` can return several paths tied for the highest file version.
 - `Get-ModulesWithDependency` searches installed resources using PSResourceGet file-list metadata. Missing metadata can hide matches.
 - `Test-DPLibraryConflict` checks loaded module names in the current session. The default list covers #174 only. Missing rules can leave you with no entries. An empty result cannot rule out #343 or prove compatibility.
 - `Get-DPConfig` and `Set-DPConfig` read and change DLLPickle settings.

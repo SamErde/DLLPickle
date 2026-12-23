@@ -83,6 +83,13 @@ candidates. Piped module objects preserve the exact installations you selected.
 Compare `RelativePath` and `FileVersion` for each copy. A blank version means
 the version was unavailable or could not be parsed.
 
+To search more broadly on unreleased main, run
+[Find-DLLInPSModulePath](DLLPickle/Find-DLLInPSModulePath.md) with
+`-FileName Microsoft.Identity.Client.dll`. This searches by filename alone.
+For the development contract, use the command reference or inline
+`Get-Help Find-DLLInPSModulePath -Full` from the source module.
+The older MAML and help downloads are historical.
+
 Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. `Test-DPLibraryConflict` checks loaded names against a list that covers only #174. An empty result can mean missing rules and cannot rule out #343.
 
 [Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main` it stops before service imports. See the [next major version migration guidance](DLLPickle/Import-DPBaseProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).

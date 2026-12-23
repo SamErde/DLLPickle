@@ -148,12 +148,19 @@ candidates. Piped module objects preserve the exact installations you selected.
 Compare `RelativePath` and `FileVersion` for each copy. A blank version means
 the version was unavailable or could not be parsed.
 
+To check other directories with the **unreleased development module**, use
+[Find-DLLInPSModulePath](DLLPickle/Find-DLLInPSModulePath.md). Compare each
+`FullName` and `FileVersion`. A filename-only search no longer assumes a
+Microsoft Identity product. Pass `-ProductName 'Microsoft Identity'` as well
+to keep the earlier combined filter. With `-NewestVersion`, inspect every
+path tied for the highest numeric version.
+
 For a Windows PowerShell installation outside `PSModulePath`, supply an existing root directly. For example, on Windows check the current user's Documents folder.
 
 ```powershell
 $root = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell/Modules'
 if (Test-Path -LiteralPath $root -PathType Container) {
-    Find-DLLInPSModulePath -Path $root -FileName Microsoft.Identity.Client.dll -ProductName '*'
+    Find-DLLInPSModulePath -Path $root -FileName Microsoft.Identity.Client.dll
 }
 ```
 

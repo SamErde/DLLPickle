@@ -4,7 +4,7 @@ external help file: DLLPickle-Help.xml
 HelpUri: ''
 Locale: en-US
 Module Name: DLLPickle
-ms.date: 01/12/2026
+ms.date: 12/23/2026
 PlatyPS schema version: 2024-05-01
 title: Find-DLLInPSModulePath
 ---
@@ -13,7 +13,7 @@ title: Find-DLLInPSModulePath
 
 ## SYNOPSIS
 
-Show a list of all DLLs in PowerShell module paths that contain the specified product name in their FileInfo property.
+Find files in module directories by filename or product metadata.
 
 ## SYNTAX
 
@@ -31,35 +31,53 @@ None.
 
 ## DESCRIPTION
 
-Check all installed PowerShell module locations for DLL files that have the specified product name
-(e.g., 'Microsoft Identity') in their file's ProductName attribute.
-By default, searches all paths
-in the PSModulePath environment variable.
-Can optionally check custom locations using the -Path parameter.
+**Unreleased development behavior.** Each row identifies one matching path on disk.
+Search the valid directories in `PSModulePath` or pass literal directories with `-Path`.
+Overlapping roots report a path once. A selected root can use a directory alias.
+During recursion the search skips linked directories, linked files and Unix special files. It cannot tell you which copy will load or whether an
+import order is safe. To compare selected installations, use [Get-DPModuleDll](Get-DPModuleDll.md).
+
+A bare search matches `*.dll` files whose product contains `Microsoft Identity`.
+Explicit `-FileName`, even `*.dll`, searches without a product constraint. A
+file can match even if its product or version is missing. Specify both filters
+to require both matches.
 
 ## EXAMPLES
 
-### EXAMPLE 1
+### Find every copy of a named DLL
 
 ```powershell
-Find-DLLInPSModulePath -ProductName "Microsoft Identity"
+Find-DLLInPSModulePath -FileName Microsoft.Identity.Client.dll
 ```
 
-Find all DLLs with 'Microsoft Identity' in their ProductName property within installed PowerShell module locations.
+Compare `FullName`, `FileVersion` and `PathScope`. The exact name excludes
+`Microsoft.Identity.Client.dll.config`.
 
-### EXAMPLE 2
+### Keep the earlier combined filter
 
 ```powershell
-Find-DLLInPSModulePath -FileName "Microsoft.IdentityModel*.dll"
+Find-DLLInPSModulePath -FileName 'Microsoft.IdentityModel*.dll' -ProductName 'Microsoft Identity'
 ```
 
-Find all DLL files matching the pattern 'Microsoft.IdentityModel*.dll' that also have 'Microsoft Identity' in their ProductName.
+Use both parameters when migrating a script that relied on the implicit
+product filter. Gallery 2.4.0 and the development module differ here.
+
+### Find the newest copies across roots
+
+```powershell
+$copies = @(Find-DLLInPSModulePath -FileName Microsoft.Identity.Client.dll -NewestVersion)
+$copies | Select-Object FullName, ParsedFileVersion
+```
+
+Given versions 6.9, 6.10 and 6.10, both 6.10 paths remain. Scripts expecting
+one row should handle all ties. Omitting the switch also shows older and
+unranked copies.
 
 ## PARAMETERS
 
 ### -ExcludeDirectories
 
-Directories to exclude from inspection so the process goes faster.
+Skip files whose immediate parent directory has one of these names.
 
 ```yaml
 Type: System.String[]
@@ -80,15 +98,12 @@ HelpMessage: ''
 
 ### -FileName
 
-The file name pattern to search for.
-Supports wildcards.
-Defaults to '*.dll' to search all DLL files.
-Use a specific pattern like 'Microsoft.IdentityModel*.dll' to narrow the search.
+Match the entire filename with a PowerShell wildcard pattern.
 
 ```yaml
 Type: System.String
 DefaultValue: '*.dll'
-SupportsWildcards: false
+SupportsWildcards: true
 Aliases: []
 ParameterSets:
 - Name: (All)
@@ -104,7 +119,10 @@ HelpMessage: ''
 
 ### -NewestVersion
 
-If specified, only the newest version of each matching DLL will be returned.
+After filtering, compare numeric file versions across all search roots.
+Group by actual filename, ignoring case. Keep every distinct path tied at the
+maximum. A name without a parseable version produces a warning and no rows.
+A valid zero version outranks a missing or invalid version.
 
 ```yaml
 Type: System.Management.Automation.SwitchParameter
@@ -125,12 +143,14 @@ HelpMessage: ''
 
 ### -Path
 
-Locations to search for DLLs.
+Literal filesystem directories to search recursively.
 Defaults to all valid directories in the PSModulePath environment variable.
+On Unix, use `./lib\1` for a directory whose name contains a backslash.
+Use `./lib/1` or the PowerShell path `.\lib\1` for nested directories.
 
 ```yaml
 Type: System.String[]
-DefaultValue: '@( $env:PSModulePath -split [System.IO.Path]::PathSeparator | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container -ErrorAction SilentlyContinue) } )'
+DefaultValue: '@($env:PSModulePath -split [IO.Path]::PathSeparator | Where-Object { $_ })'
 SupportsWildcards: false
 Aliases: []
 ParameterSets:
@@ -147,14 +167,13 @@ HelpMessage: ''
 
 ### -ProductName
 
-The product name to search for in DLL ProductName properties.
-Supports wildcards.
-Defaults to 'Microsoft Identity'.
+Match a substring or provide a wildcard pattern. The Microsoft Identity
+default applies only when neither filter is supplied.
 
 ```yaml
 Type: System.String
 DefaultValue: Microsoft Identity
-SupportsWildcards: false
+SupportsWildcards: true
 Aliases: []
 ParameterSets:
 - Name: (All)
@@ -171,7 +190,10 @@ HelpMessage: ''
 ### -Scope
 
 The module installation scope to search.
-Valid options are AllUsers, CurrentUser, or Both (default).
+CurrentUser and AllUsers restrict searches to recognized installation roots
+and their descendants. Both (default) also includes custom roots classified
+as Unknown. User roots follow the Windows Documents location or the Unix
+data home.
 
 ```yaml
 Type: System.String
@@ -203,16 +225,19 @@ None. This cmdlet does not accept pipeline input.
 
 ## OUTPUTS
 
-### System.Diagnostics.FileVersionInfo
-
-Returned through the `VersionInfo` property on each output object.
-
 ### DLLPickle.ModuleDllInfo
 
-The primary output type. Each object includes path context and DLL metadata,
-including `ModuleRoot`, `PathScope`, `ProductVersion`, and `FileVersion`.
+`FileName` is the name on disk. `FileVersion` retains the raw text and
+`ParsedFileVersion` is a `System.Version` or null. `ProductVersion`,
+`OriginalFilename` and `VersionInfo` remain available. `ModuleRoot` is the
+most specific search directory, or the first module directory inside a
+recognized base. Files directly in a base use the base itself.
 
 ## NOTES
+
+The checked-in MAML and downloadable help are historical. For the development
+module, use `Get-Help Find-DLLInPSModulePath -Full` after importing the source
+manifest, or read the [inline help](https://github.com/SamErde/DLLPickle/blob/main/src/DLLPickle/Public/Find-DLLInPSModulePath.ps1).
 
 ## RELATED LINKS
 

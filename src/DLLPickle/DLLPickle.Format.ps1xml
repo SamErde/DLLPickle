@@ -313,7 +313,7 @@
                         <Alignment>Left</Alignment>
                     </TableColumnHeader>
                     <TableColumnHeader>
-                        <Label>ProductVersion</Label>
+                        <Label>FileVersion</Label>
                         <Alignment>Left</Alignment>
                     </TableColumnHeader>
                     <TableColumnHeader>
@@ -321,7 +321,7 @@
                         <Alignment>Left</Alignment>
                     </TableColumnHeader>
                     <TableColumnHeader>
-                        <Label>ModuleRoot</Label>
+                        <Label>FullName</Label>
                         <Alignment>Left</Alignment>
                     </TableColumnHeader>
                 </TableHeaders>
@@ -332,13 +332,13 @@
                                 <PropertyName>FileName</PropertyName>
                             </TableColumnItem>
                             <TableColumnItem>
-                                <PropertyName>ProductVersion</PropertyName>
+                                <PropertyName>FileVersion</PropertyName>
                             </TableColumnItem>
                             <TableColumnItem>
                                 <PropertyName>PathScope</PropertyName>
                             </TableColumnItem>
                             <TableColumnItem>
-                                <PropertyName>ModuleRoot</PropertyName>
+                                <PropertyName>FullName</PropertyName>
                             </TableColumnItem>
                         </TableColumnItems>
                     </TableRowEntry>
