@@ -81,7 +81,10 @@ Describe 'Scanner and CI toolchain' -Tag 'Unit' {
     }
 
     It 'discards the online build intermediates before offline acceptance' {
-        $Dockerfile | Should -Match '(?s)BuildCrossPlatform.*?rm -rf src/DLLPickle\.Build/bin src/DLLPickle\.Build/obj \\\r?\n +&&'
+        $Instructions = $Dockerfile -replace '(?m)^[ \t]*#.*$', ''
+        $LastBuild = $Instructions.LastIndexOf('BuildCrossPlatform', [StringComparison]::OrdinalIgnoreCase)
+        $LastBuild | Should -BeGreaterOrEqual 0
+        $Instructions.Substring($LastBuild) | Should -Match '(?m)^RUN rm -rf src/DLLPickle\.Build/bin src/DLLPickle\.Build/obj \\\r?\n +&&'
     }
 
     It 'limits both users to the image cache and defaults to the scanner user' {
