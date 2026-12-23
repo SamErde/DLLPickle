@@ -48,6 +48,19 @@ The build enforces:
 - Pester tests.
 - Coverage threshold (currently 30%).
 
+The `Test` and `IntegrationTest` tasks run pinned Pester in separate processes.
+Each task requires its test directory, at least one discovered case per test
+file, and at least one passing case in the suite. Discovery errors, failed
+blocks or cases, inconclusive results and unexpected skips fail the build.
+`IntegrationTest` excludes `LiveRepro` by default. The metadata-only fallback
+probe can skip when its child process provides `MetadataLoadContext`. The Linux ACL
+fixture can skip when its test filesystem does not support POSIX ACLs.
+
+Check the process exit code and the matching summary and NUnit XML under
+`artifacts/testOutput/`. The summary records the run ID, XML hash and failure
+counts. NUnit alone can omit failed discovery. Save the reports before
+running another task that calls `Clean`.
+
 Before opening a PR, follow the Windows build in a clean checkout.
 
 ```powershell

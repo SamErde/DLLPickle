@@ -174,11 +174,14 @@ function Invoke-IsolatedPester {
         throw 'The current PowerShell process executable could not be resolved for isolated Pester execution.'
     }
     $RunnerPath = Join-Path -Path $script:ProjectRoot -ChildPath 'build/Invoke-DLLPicklePester.ps1'
+    $RunId = [guid]::NewGuid().ToString()
     $Arguments = @(
         '-NoProfile'
         '-NonInteractive'
         '-File'
         $RunnerPath
+        '-RunId'
+        $RunId
         '-TestPath'
         $TestPath
         '-SummaryPath'
@@ -212,16 +215,65 @@ function Invoke-IsolatedPester {
         $Arguments += '-ExcludeLiveRepro'
     }
 
-    & $PowerShellPath @Arguments
+    foreach ($Path in $SummaryPath, $TestResultPath) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            Remove-Item -LiteralPath $Path -ErrorAction Stop
+        }
+    }
+    & $PowerShellPath @Arguments | Out-Host
     $ExitCode = $LASTEXITCODE
     if ($ExitCode -ne 0) {
+        if ($env:CODEBUILD_BUILD_ARN -and (Test-Path -LiteralPath $SummaryPath -PathType Leaf)) {
+            $Summary = Get-Content -LiteralPath $SummaryPath -Raw | ConvertFrom-Json
+            if ($Summary.RunId -eq $RunId) {
+                $Summary.FailedTests | ConvertTo-Json -Compress -Depth 10 | Out-Host
+            }
+        }
         throw "Isolated Pester process failed with exit code $ExitCode."
     }
     if (-not (Test-Path -LiteralPath $SummaryPath -PathType Leaf)) {
         throw "Isolated Pester process did not create the summary file: $SummaryPath"
     }
 
-    Get-Content -LiteralPath $SummaryPath -Raw | ConvertFrom-Json
+    $Summary = Get-Content -LiteralPath $SummaryPath -Raw | ConvertFrom-Json -NoEnumerate
+    if ($Summary -isnot [pscustomobject] -or $RunId -ne $Summary.RunId -or
+        'Passed' -ne $Summary.Result -or $Summary.PassedCount -isnot [long] -or $Summary.PassedCount -le 0 -or
+        $Summary.FailedCount -ne 0 -or $Summary.FailedBlocksCount -ne 0 -or $Summary.FailedContainersCount -ne 0) {
+        throw 'Received a stale or invalid Pester summary.'
+    }
+    if (-not (Test-Path -LiteralPath $TestResultPath -PathType Leaf) -or
+        (Get-Item -LiteralPath $TestResultPath).Length -eq 0 -or
+        (Get-FileHash -LiteralPath $TestResultPath).Hash -ne $Summary.ReportHash) {
+        throw 'Missing or inconsistent Pester test report.'
+    }
+    # A matching hash alone cannot show that the report contains the claimed results.
+    # NUnitXML omits excluded tests and writes skips as Ignored.
+    [xml]$Report = Get-Content -LiteralPath $TestResultPath -Raw
+    $Root = $Report.SelectSingleNode('/test-results')
+    $Cases = $Report.SelectNodes('//test-case')
+    $Rows = '/test-results/test-suite//results/test-case'
+    $Passed = $Report.SelectNodes($Rows + '[@result="Success" and @executed="True" and @success="True"]')
+    $Skipped = $Report.SelectNodes($Rows + '[@result="Ignored" and @executed="False" and @success="False"]')
+    if ($Summary.SkippedCount -isnot [long] -or $Summary.NotRunCount -isnot [long] -or
+        $Summary.NotRunCount -lt 0 -or (-not $ExcludeLiveRepro -and $Summary.NotRunCount -ne 0) -or
+        $Summary.InconclusiveCount -isnot [long] -or $Summary.InconclusiveCount -ne 0 -or $null -eq $Root -or
+        $Root.GetAttribute('total') -cne [string]$Cases.Count -or
+        $Root.GetAttribute('not-run') -cne [string]$Summary.NotRunCount -or
+        $Root.GetAttribute('skipped') -cne [string]$Summary.SkippedCount -or
+        $Root.GetAttribute('errors') -cne '0' -or $Root.GetAttribute('failures') -cne '0' -or
+        $Root.GetAttribute('inconclusive') -cne '0' -or $Root.GetAttribute('invalid') -cne '0' -or
+        $Root.GetAttribute('ignored') -cne '0' -or $Cases.Count -ne $Passed.Count + $Skipped.Count -or
+        $Passed.Count -ne $Summary.PassedCount -or $Skipped.Count -ne $Summary.SkippedCount) {
+        throw 'Missing or inconsistent NUnit test results.'
+    }
+    $Coverage = $Summary.CodeCoverage
+    if ($EnableCodeCoverage -and (
+            $Coverage.CommandsAnalyzedCount -isnot [long] -or $Coverage.CommandsExecutedCount -isnot [long] -or
+            $Coverage.CommandsExecutedCount -lt 0 -or $Coverage.CommandsExecutedCount -gt $Coverage.CommandsAnalyzedCount
+        )) {
+        throw 'Missing or inconsistent Pester coverage counters.'
+    }
+    $Summary
 }
 
 
@@ -406,7 +458,7 @@ Add-BuildTask FormattingCheck {
 } #FormattingCheck
 
 
-#Synopsis: Invoke all Pester Unit Tests in the Tests\Unit folder (if it exists)
+#Synopsis: Invoke all Pester Unit Tests in the Tests\Unit folder
 Add-BuildTask Test {
     $CodeCovPath = Join-Path -Path $script:ArtifactsPath -ChildPath 'ccReport'
     $TestOutputPath = Join-Path -Path $script:ArtifactsPath -ChildPath 'testOutput'
@@ -416,7 +468,7 @@ Add-BuildTask Test {
     if (-not(Test-Path $TestOutputPath)) {
         New-Item -Path $TestOutputPath -ItemType Directory | Out-Null
     }
-    if (Test-Path -Path $script:UnitTestsPath) {
+    if (Test-Path -LiteralPath $script:UnitTestsPath -PathType Container) {
         $CoveragePaths = @(Get-ChildItem -Path (Join-Path -Path $ProjectRoot -ChildPath "src/$ModuleName") -Filter '*.ps1' -Recurse -File | Where-Object {
                 $FilePath = $_.FullName
                 -not ($script:CoverageExclusions | Where-Object { $FilePath -like $_ })
@@ -436,14 +488,6 @@ Add-BuildTask Test {
             CoveragePercentTarget = $script:CoverageThreshold
         }
         $TestResults = Invoke-IsolatedPester @PesterParameters
-
-        # This will output a nice json for each failed test (if running in CodeBuild)
-        if ($env:CODEBUILD_BUILD_ARN) {
-            $TestResults.FailedTests | ConvertTo-Json -Compress -Depth 10
-        }
-
-        $NumberFails = $TestResults.FailedCount
-        Assert-Build($NumberFails -eq 0) ('Failed "{0}" unit tests.' -f $NumberFails)
 
         Write-Build Gray ('      ...CODE COVERAGE - CommandsExecutedCount: {0}' -f $TestResults.CodeCoverage.CommandsExecutedCount)
         Write-Build Gray ('      ...CODE COVERAGE - CommandsAnalyzedCount: {0}' -f $TestResults.CodeCoverage.CommandsAnalyzedCount)
@@ -467,7 +511,8 @@ Add-BuildTask Test {
             # account for new module build condition
             Write-Build Yellow '      Code coverage check skipped. No commands to execute...'
         }
-
+    } else {
+        throw "Missing Pester test directory: $script:UnitTestsPath"
     }
 } #Test
 
@@ -981,9 +1026,9 @@ Add-BuildTask Build {
 } #Build
 
 
-#Synopsis: Invokes all Pester Integration Tests in the Tests\Integration folder (if it exists)
+#Synopsis: Invokes all Pester Integration Tests in the Tests\Integration folder
 Add-BuildTask IntegrationTest {
-    if (Test-Path -Path $script:IntegrationTestsPath) {
+    if (Test-Path -LiteralPath $script:IntegrationTestsPath -PathType Container) {
         Write-Build White "      Performing Pester Integration Tests in $script:IntegrationTestsPath"
         $TestOutputPath = Join-Path -Path $script:ArtifactsPath -ChildPath 'testOutput'
         if (-not (Test-Path -LiteralPath $TestOutputPath -PathType Container)) {
@@ -1000,15 +1045,10 @@ Add-BuildTask IntegrationTest {
             $PesterParameters.ExcludeLiveRepro = $true
         }
 
-        $TestResults = Invoke-IsolatedPester @PesterParameters
-        # This will output a nice json for each failed test (if running in CodeBuild)
-        if ($env:CODEBUILD_BUILD_ARN) {
-            $TestResults.FailedTests | ConvertTo-Json -Compress -Depth 10
-        }
-
-        $NumberFails = $TestResults.FailedCount
-        Assert-Build($NumberFails -eq 0) ('Failed "{0}" unit tests.' -f $NumberFails)
+        $null = Invoke-IsolatedPester @PesterParameters
         Write-Build Green '      ...Pester Integration Tests Complete!'
+    } else {
+        throw "Missing Pester test directory: $script:IntegrationTestsPath"
     }
 } #IntegrationTest
 
