@@ -87,7 +87,8 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
   isolate identical versions in different contexts. Use `IsDefault` to identify
   the runtime default even if another context has the same name. A loaded
   instance does not identify the command that used it.
-- [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) (unreleased) returns known rules matching loaded names. Add `-Warn` for the warnings emitted by the deprecated `Test-DPLibraryConflict` wrapper.
+- [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) (unreleased) returns known rules matching loaded names.
+  Add `-Warn` for the warnings emitted by the deprecated `Test-DPLibraryConflict` wrapper.
 
 See [Troubleshooting](Troubleshooting.md) for named and explicit-path examples.
 

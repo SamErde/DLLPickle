@@ -31,6 +31,17 @@ AfterAll {
 }
 
 Describe 'Loaded module conflict inspection' -Tag Unit {
+    BeforeEach {
+        # A forced layout reload can remove commands imported in an outer scope.
+        # Bind every case to the fixture even when the caller preloaded DLLPickle.
+        $Fixture = Import-Module $Manifest -Scope Local -PassThru
+        $Fixture.ModuleBase | Should -BeExactly $Root
+        foreach ($CommandName in 'Find-DPModuleConflict', 'Test-DPLibraryConflict', 'Import-DPLibrary', 'Import-DPBaseProfile') {
+            $Command = Get-Command -Name $CommandName -ListImported
+            [object]::ReferenceEquals($Command.Module, $Fixture) | Should -BeTrue -Because "$CommandName must come from the test fixture"
+        }
+    }
+
     It 'returns the matching rule with custom fields and no warning by default' {
         $Rows = @(Find-DPModuleConflict -KnownConflictsPath $Override -WarningAction Stop)
         $Rows.Count | Should -Be 1
@@ -133,6 +144,7 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             Set-Content $File ('[{"id":"TOKEN","modules":["RankNine.A","RankNine.B"],"issue":"882","assembly":"Synthetic.Core","requiresProcessIsolation":true},{"id":"second","modules":["RankNine.B","RankNine.A"],"workaround":"Restart app"},{"id":"plain","modules":["RankNine.A","RankNine.B"]}]'.Replace("TOKEN", $Sentinel))
             Import-Module "$Layout/RankNineFixture.psd1" -Force -Scope Local
             (Get-Command Find-DPModuleConflict).Module.ModuleBase | Should -Be $Layout
+            (Get-Command Test-DPLibraryConflict).Module.ModuleBase | Should -Be $Layout
             $Rows = @(Find-DPModuleConflict -WarningAction Stop)
             $Rows.id | Should -Be @($Sentinel, 'second', 'plain')
             $View = $Rows | Out-String -Width 220
@@ -214,6 +226,29 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             $Failure.Exception.Data['DLLPickle.FailedResult'].Name | Should -Be $Missing
             $Rows.Status | Should -Be @('Imported', 'Imported', 'Failed')
             $Warnings.Count | Should -Be 0
+        }
+
+        It 'rejects invalid UTF-8 after a match without partial results or automatic warnings' {
+            $Tail = '{"id":"tail","modules":["RankNine.A","RankNine.?"]}'
+            $Bytes = [Text.Encoding]::UTF8.GetBytes("[$Pair,$Tail]")
+            $Bytes[[Array]::IndexOf($Bytes, [byte][char]'?')] = 0xFF
+            [IO.File]::WriteAllBytes($Catalog, $Bytes)
+
+            foreach ($Mode in 'Find', 'Warn', 'Legacy') {
+                $Call = if ($Mode -eq 'Legacy') { 'Test-DPLibraryConflict' } else { 'Find-DPModuleConflict' }
+                $Options = @{ KnownConflictsPath = $Catalog }
+                if ($Mode -eq 'Warn') { $Options.Warn = $true }
+                $Streams = @(& $Call @Options -ErrorAction Continue -WarningAction Continue 2>&1 3>&1)
+                $Streams.Count | Should -Be 1
+                $Streams[0] | Should -BeOfType ([Management.Automation.ErrorRecord])
+                $Streams[0].ToString() | Should -Match 'KnownConflicts.json'
+                { & $Call @Options -ErrorAction Stop } | Should -Throw '*KnownConflicts.json*'
+            }
+
+            $Streams = @(Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -Verbose -ErrorAction Stop -WarningAction Stop -WarningVariable Warnings 4>&1)
+            $Warnings.Count | Should -Be 0
+            @($Streams | Where-Object { $_ -is [Management.Automation.VerboseRecord] -and $_.Message -match 'Conflict check skipped' }).Count | Should -Be 2
+            ($Streams | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }).Kind | Should -Be @('DependencyPreload', 'Module')
         }
 
         It 'keeps catalog failure verbose-only for both import commands' {

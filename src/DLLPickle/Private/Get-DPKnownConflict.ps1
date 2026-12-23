@@ -60,7 +60,22 @@ function Get-DPKnownConflict {
     }
     $Document = $null
     try {
-        $Json = Get-Content -LiteralPath $Path -Raw -ErrorAction Stop
+        [byte[]]$Bytes = Get-Content -LiteralPath $Path -Raw -AsByteStream -ErrorAction Stop
+        if (!$Bytes.Length) { throw 'Conflict catalog is empty.' }
+
+        # Reject undecodable names instead of silently substituting replacement characters.
+        # As in Read-DPConfigFile, check UTF-32LE before its shorter UTF-16LE prefix.
+        $Prefix = [BitConverter]::ToString($Bytes, 0, [Math]::Min(4, $Bytes.Length))
+        $Encoding = switch -Wildcard ($Prefix) {
+            'FF-FE-00-00' { [Text.UTF32Encoding]::new($false, $true, $true); break }
+            '00-00-FE-FF' { [Text.UTF32Encoding]::new($true, $true, $true); break }
+            'FF-FE*'      { [Text.UnicodeEncoding]::new($false, $true, $true); break }
+            'FE-FF*'      { [Text.UnicodeEncoding]::new($true, $true, $true); break }
+            'EF-BB-BF*'   { [Text.UTF8Encoding]::new($true, $true); break }
+            default       { [Text.UTF8Encoding]::new($false, $true) }
+        }
+        $Offset = $Encoding.GetPreamble().Length
+        $Json = $Encoding.GetString($Bytes, $Offset, $Bytes.Length - $Offset)
         $Document = [System.Text.Json.JsonDocument]::Parse([string]$Json)
         if ($Document.RootElement.ValueKind -ne 'Array') { throw 'Expected a JSON array of rules.' }
         $Ids = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
