@@ -129,9 +129,9 @@ function Find-DLLInPSModulePath {
 
     $ScopedPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($Root in $ValidPaths) {
-        $RootScope = Get-DPModulePathScope -Path $Root -IncludeDescendants
+        $RootScope = Get-DPModulePathScope -Path $Root -ResolveCaseAlias -IncludeDescendants
         if ($Scope -eq 'Both' -or $Scope -eq $RootScope) {
-            $ScopedPaths[$Root] = Get-DPModulePathScope -Path $Root
+            $ScopedPaths[$Root] = Get-DPModulePathScope -Path $Root -ResolveCaseAlias
         }
     }
 
@@ -165,31 +165,32 @@ function Find-DLLInPSModulePath {
 
     $DirectoryScopes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $Seen = [Collections.Generic.Dictionary[string,Collections.Generic.List[string]]]::new([StringComparer]::OrdinalIgnoreCase)
-    $Results = @(
-        & {
-            foreach ($Root in $ScopedPathValues) {
-                if ($IsWindows -or $Root.IndexOfAny([char[]]'*?\') -lt 0) {
-                    Get-ChildItem -LiteralPath $Root -File -Recurse -FollowSymlink:$false -ErrorAction SilentlyContinue
-                    continue
-                }
+    $EnumerateFiles = {
+        param([string]$Root)
+        if ($IsWindows -or $Root.IndexOfAny([char[]]'*?\') -lt 0) {
+            Get-ChildItem -LiteralPath $Root -File -Recurse -FollowSymlink:$false -ErrorAction SilentlyContinue
+            return
+        }
 
-                # Recursive provider expansion can substitute a sibling for a literal Unix name.
-                $Pending = [Collections.Generic.Stack[string]]::new()
-                $Pending.Push($Root)
-                while ($Pending.Count) {
-                    $Folder = [IO.DirectoryInfo]::new($Pending.Pop())
-                    if (!$Folder.Exists -or ($Folder.LinkTarget -and $Folder.FullName -cne $Root)) { continue }
-                    foreach ($Entry in (Get-DPInstallationEntry -LiteralPath $Folder.FullName -ErrorAction SilentlyContinue)) {
-                        if ($Entry.LinkTarget -or $Entry.Attributes.HasFlag([IO.FileAttributes]::Hidden)) { continue }
-                        if ($Entry -is [IO.DirectoryInfo]) {
-                            $Pending.Push($Entry.FullName)
-                        } else {
-                            $Entry
-                        }
-                    }
+        # Recursive provider expansion can substitute a sibling for a literal Unix name.
+        $Pending = [Collections.Generic.Stack[string]]::new()
+        $Pending.Push($Root)
+        while ($Pending.Count) {
+            $Folder = [IO.DirectoryInfo]::new($Pending.Pop())
+            if (!$Folder.Exists -or ($Folder.LinkTarget -and $Folder.FullName -cne $Root)) { continue }
+            foreach ($Entry in (Get-DPInstallationEntry -LiteralPath $Folder.FullName -ErrorAction SilentlyContinue)) {
+                if ($Entry.LinkTarget -or $Entry.Attributes.HasFlag([IO.FileAttributes]::Hidden)) { continue }
+                if ($Entry -is [IO.DirectoryInfo]) {
+                    $Pending.Push($Entry.FullName)
+                } else {
+                    $Entry
                 }
             }
-        } |
+        }
+    }
+    $Results = foreach ($Root in $ScopedPathValues) {
+        $RootPrefix = if ([IO.Path]::EndsInDirectorySeparator($Root)) { $Root } else { $Root + [IO.Path]::DirectorySeparatorChar }
+        & $EnumerateFiles $Root |
             Where-Object { $_.Name -like $FileName -and $_.Directory.Name -notin $ExcludeDirectories } | ForEach-Object {
                 if ($_.LinkTarget) { return }
                 if (!$IsWindows) {
@@ -200,11 +201,30 @@ function Find-DLLInPSModulePath {
                         return
                     }
                 }
+                # Providers can return the stored spelling of a selected directory.
+                # Keep the caller's spelling only after verifying a whole-directory alias.
+                $FilePath = $_.FullName
+                if (!$FilePath.StartsWith($RootPrefix, [StringComparison]::Ordinal)) {
+                    if (!$FilePath.StartsWith($RootPrefix, [StringComparison]::OrdinalIgnoreCase)) { return }
+                    $Prefix = $FilePath.Substring(0, $Root.Length)
+                    try {
+                        if (![IO.Directory]::Exists($Prefix) -or !(Test-DPDllPathAlias -Left $Prefix -Right $Root -Directory)) { return }
+                    } catch [IO.IOException], [UnauthorizedAccessException] {
+                        Write-Warning "Cannot verify directory '$Prefix': $_"
+                        return
+                    }
+                    $FilePath = $Root + $FilePath.Substring($Root.Length)
+                }
                 if (!$Seen.ContainsKey($_.FullName)) {
                     $Seen[$_.FullName] = [Collections.Generic.List[string]]::new()
                 }
                 foreach ($Previous in $Seen[$_.FullName]) {
-                    if (Test-DPDllPathAlias -Left $Previous -Right $_.FullName) { return }
+                    $Current = $_.FullName
+                    try {
+                        if (Test-DPDllPathAlias -Left $Previous -Right $Current) { return }
+                    } catch [IO.IOException], [UnauthorizedAccessException] {
+                        Write-Warning "Cannot compare '$Previous' and '$Current': $_"
+                    }
                 }
                 $Seen[$_.FullName].Add($_.FullName)
                 $VersionInfo = $_.VersionInfo
@@ -214,13 +234,10 @@ function Find-DLLInPSModulePath {
                 }
 
                 if (!$FilterProduct -or $VersionInfo.ProductName -like $ProductNamePattern) {
-                    $DirectoryName = [IO.Path]::GetDirectoryName($_.FullName)
-                    $ModuleRoot = $DirectoryName
-                    while ($ModuleRoot -and !$ScopedPaths.ContainsKey($ModuleRoot)) {
-                        $ModuleRoot = [IO.Path]::GetDirectoryName($ModuleRoot)
-                    }
+                    $DirectoryName = [IO.Path]::GetDirectoryName($FilePath)
+                    $ModuleRoot = $Root
                     if (!$DirectoryScopes.ContainsKey($DirectoryName)) {
-                        $DirectoryScopes[$DirectoryName] = Get-DPModulePathScope -Path $DirectoryName -IncludeDescendants
+                        $DirectoryScopes[$DirectoryName] = Get-DPModulePathScope -Path $DirectoryName -ResolveCaseAlias -IncludeDescendants
                     }
                     $PathScope = $DirectoryScopes[$DirectoryName]
                     if ($Scope -ne 'Both' -and $PathScope -ne $Scope) { return }
@@ -233,7 +250,7 @@ function Find-DLLInPSModulePath {
                     [PSCustomObject]@{
                         PSTypeName        = 'DLLPickle.ModuleDllInfo'
                         FileName          = $_.Name
-                        FullName          = $_.FullName
+                        FullName          = $FilePath
                         Directory         = $DirectoryName
                         ModuleRoot        = $ModuleRoot
                         PathScope         = $PathScope
@@ -247,9 +264,9 @@ function Find-DLLInPSModulePath {
                     }
                 }
             }
-    )
+    }
 
-    if ($Results.Count -eq 0) {
+    if (!$Results) {
         Write-Warning "No DLLs found matching $Criteria."
     }
 

@@ -8,7 +8,9 @@ function Get-DPModulePathScope {
         [Parameter(Mandatory)]
         [string]$Path,
 
-        [switch]$IncludeDescendants
+        [switch]$IncludeDescendants,
+
+        [switch]$ResolveCaseAlias
     )
 
     $CurrentUser = @(
@@ -54,9 +56,19 @@ function Get-DPModulePathScope {
         $Roots = if ($Group -eq 'CurrentUser') { $CurrentUser } else { $AllUsers }
         foreach ($Root in $Roots) {
             $Base = & $Normalize $Root
-            if ($Location.Equals($Base, [StringComparison]::Ordinal)) { return $Group }
-            if ($IncludeDescendants -and $Location.StartsWith($Base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal)) {
-                return $Group
+            if ($Location.Length -ne $Base.Length) {
+                if (!$IncludeDescendants -or !$Location.StartsWith($Base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+            }
+            $Prefix = $Location.Substring(0, $Base.Length)
+            if ($Prefix.Equals($Base, [StringComparison]::Ordinal)) { return $Group }
+            if ($ResolveCaseAlias -and $Prefix.Equals($Base, [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($Prefix)) {
+                try {
+                    if (Test-DPDllPathAlias -Left $Prefix -Right $Base -Directory) { return $Group }
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    Write-Warning "Cannot verify scope for '$Prefix': $_"
+                }
             }
         }
     }

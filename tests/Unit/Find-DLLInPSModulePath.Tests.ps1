@@ -364,6 +364,53 @@ if ($IsWindows) {
         $Rows.FullName | Should -BeExactly @($script:MockDLLPath1, $script:MockDLLPath2)
     }
 
+    It 'classifies verified case aliases of recognized bases and their descendants without admitting case siblings' {
+        $Data = Join-Path $TestDrive 'scopeData'
+        $OriginalData = $env:XDG_DATA_HOME
+        $OriginalPrograms = $env:ProgramFiles
+        try {
+            if ($IsWindows) {
+                $env:ProgramFiles = $Data
+                $ScopeName = 'AllUsers'
+                $OtherScope = 'CurrentUser'
+                $Root = [IO.Directory]::CreateDirectory("$Data/PowerShell/Modules").FullName
+            } else {
+                $env:XDG_DATA_HOME = $Data
+                $ScopeName = 'CurrentUser'
+                $OtherScope = 'AllUsers'
+                $Root = [IO.Directory]::CreateDirectory("$Data/powershell/Modules").FullName
+            }
+            $AliasRoot = [IO.Path]::Combine($Data, 'POWERSHELL', 'Modules')
+            $Distinct = ![IO.Directory]::Exists($AliasRoot)
+            $Original = [IO.Directory]::CreateDirectory("$Root/Original").FullName
+            [IO.File]::WriteAllText("$Original/known.dll", '')
+            $Child = [IO.Directory]::CreateDirectory("$AliasRoot/Child").FullName
+            [IO.File]::WriteAllText("$Child/scope.dll", '')
+            $ExpectedScope = if ($Distinct) { 'Unknown' } else { $ScopeName }
+            foreach ($Search in $AliasRoot, $Child) {
+                $Rows = @(Find-DLLInPSModulePath -Path $Search -Scope Both -FileName scope.dll -ErrorAction Stop)
+                $Rows.Count | Should -Be 1
+                $Rows[0].PathScope | Should -Be $ExpectedScope
+                $Rows[0].ModuleRoot | Should -BeExactly $(if ($Distinct) { $Search } else { $Child })
+                $Rows[0].FullName | Should -BeExactly (Join-Path $Child scope.dll)
+                { Find-DLLInPSModulePath -Path $Search -Scope $OtherScope -FileName scope.dll -ErrorAction Stop } | Should -Throw -ErrorId 'ScopePathsNotFound*'
+                if ($Distinct) {
+                    { Find-DLLInPSModulePath -Path $Search -Scope $ScopeName -FileName scope.dll -ErrorAction Stop } | Should -Throw -ErrorId 'ScopePathsNotFound*'
+                } else {
+                    $Filtered = @(Find-DLLInPSModulePath -Path $Search -Scope $ScopeName -FileName scope.dll -ErrorAction Stop)
+                    $Filtered.Count | Should -Be 1
+                    $Filtered[0].FullName | Should -BeExactly (Join-Path $Child scope.dll)
+                }
+            }
+            $Known = @(Find-DLLInPSModulePath -Path $Root -Scope $ScopeName -FileName known.dll -ErrorAction Stop)
+            $Known.Count | Should -Be 1
+            $Known[0].ModuleRoot | Should -BeExactly $Original
+        } finally {
+            $env:XDG_DATA_HOME = $OriginalData
+            $env:ProgramFiles = $OriginalPrograms
+        }
+    }
+
     Context 'Parameter Validation' {
         It 'Should have parameter <ParameterName>' -TestCases @(
             @{ ParameterName = 'ProductName' }
