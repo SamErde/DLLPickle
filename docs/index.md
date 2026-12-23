@@ -38,9 +38,23 @@ Use PowerShell Core 7.4 or later. [Version 2.4.0](https://www.powershellgallery.
 Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
+**Unreleased main** defaults to no update checks. A saved `true` stays enabled,
+even if an earlier version saved its default. To inspect and disable checks
+before either `Import-DPLibrary` or `Import-DPModuleProfile`, run these commands
+with the development module loaded. Stop on error.
+
+```powershell
+Get-DPConfig -ErrorAction Stop
+Set-DPConfig -CheckForUpdates $false -ErrorAction Stop
+```
+
+To opt in, use `Set-DPConfig -CheckForUpdates $true -ErrorAction Stop`.
+Only the first approved preload with checks enabled attempts a lookup per
+module instance. Preview and refusal leave that opportunity available.
+
 ### Inspect installed copies
 
-Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
 
 ```powershell
 Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop

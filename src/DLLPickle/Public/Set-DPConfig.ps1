@@ -29,8 +29,9 @@
     and returns no configuration. A successful write is silent unless you request output.
 
     .PARAMETER CheckForUpdates
-    Enable or disable automatic check for updates when importing the DLLPickle module.
-    The factory default is $true. Omitting this parameter during an update retains the saved value.
+    Check at the first approved preload with checks enabled per module instance.
+    Import and configuration commands never check. A failed lookup counts as the attempt.
+    The factory default is $false. Omitting this parameter during an update retains the saved value.
 
     .PARAMETER ShowLogo
     Show or hide the DLLPickle logo during execution.
@@ -51,7 +52,7 @@
     Returns one configuration object after a successful write.
 
     .EXAMPLE
-    Set-DPConfig -CheckForUpdates $false
+    Set-DPConfig -CheckForUpdates $false -ErrorAction Stop
 
     Disables automatic update checks while preserving other configuration settings.
 
@@ -71,9 +72,9 @@
     Disables the DLLPickle logo and returns the updated configuration object.
 
     .EXAMPLE
-    Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $false
+    Set-DPConfig -Reset -ShowLogo $false -CheckForUpdates $true
 
-    Starts with factory defaults and disables the logo and automatic update checks.
+    Resets preferences, disables the logo and enables automatic update checks.
 
     .EXAMPLE
     Set-DPConfig -SkipLibraries @() -WhatIf

@@ -124,7 +124,7 @@ Describe 'Issue 156 Graph and ExchangeOnlineManagement reproduction' -Tag 'Integ
             -AdditionalModulePath $SyntheticModuleRoot `
             -OutputPath (Join-Path $ScenarioOutputRoot 'Issue156-GraphThenExchangeConnect-Protected-Synthetic.json') `
             -Step @(
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import Microsoft.Graph.Authentication'; Script = 'Import-Module Microsoft.Graph.Authentication -Force' }
                 @{ Name = 'Import ExchangeOnlineManagement'; Script = 'Import-Module ExchangeOnlineManagement -Force' }
                 @{ Name = 'Connect ExchangeOnlineManagement'; Script = 'Connect-ExchangeOnline' }
@@ -143,7 +143,7 @@ Describe 'Issue 156 Graph and ExchangeOnlineManagement reproduction' -Tag 'Integ
             -ModuleManifestPath $BuiltModuleManifestPath `
             -OutputPath (Join-Path $ScenarioOutputRoot 'Issue156-Live-ExchangeThenGraph.json') `
             -Step @(
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import ExchangeOnlineManagement'; Script = 'Import-Module ExchangeOnlineManagement -Force' }
                 @{ Name = 'Import Microsoft.Graph.Authentication'; Script = 'Import-Module Microsoft.Graph.Authentication -Force' }
             )

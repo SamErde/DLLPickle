@@ -12,8 +12,10 @@
     Preview with -WhatIf -Verbose or confirm the complete operation with -Confirm.
     Preview validates the bundle, lists native PATH additions and intended loads,
     and returns no rows. Neither preview nor refusal consumes automatic warnings.
-    DLLPickle initialization can already have checked for updates. Inspection is
-    metadata-only. Verbose diagnostics identify incomplete dependency edges.
+    With CheckForUpdates enabled, the first approved preload through either command
+    checks after loading, once per DLLPickle module instance even if the lookup fails.
+    Preview and refusal do not trigger checks. No updates are installed.
+    Inspection is metadata-only. Verbose diagnostics identify incomplete dependency edges.
 
     Checks known combinations already loaded at the end of preload. Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
 

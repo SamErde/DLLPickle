@@ -91,11 +91,10 @@ Describe 'Issue 169 VS Code host preload reproduction' -Tag 'Integration', 'Issu
             -ModuleManifestPath $BuiltModuleManifestPath `
             -Step @(
                 @{ Name = 'Import PowerShellEditorServices.Commands if present'; Script = '$Candidate = Get-Module PowerShellEditorServices.Commands -ListAvailable | Select-Object -First 1; if ($Candidate) { Import-Module $Candidate.Path -Force }' }
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import Microsoft.Graph.Authentication'; Script = 'Import-Module Microsoft.Graph.Authentication -Force' }
             )
 
         $Result.Success | Should -BeTrue
     }
 }
-

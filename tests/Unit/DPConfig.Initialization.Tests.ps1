@@ -1,4 +1,7 @@
 BeforeAll {
+    . "$PSScriptRoot/../UpdateGuard.ps1"
+    $OriginalProxy = [Net.Http.HttpClient]::DefaultProxy
+    Enable-BlockedUpdateProxy
     # Load the real source initializer with filesystem and network boundaries confined to TestDrive.
     $Source = Join-Path $PSScriptRoot '../../src/DLLPickle'
     $ModulePath = Join-Path $TestDrive 'OfflinePreferences.psm1'
@@ -20,10 +23,15 @@ BeforeAll {
         function Get-Module($Name, [switch]$ListAvailable) {
             [PSCustomObject]@{ Version = [version]"1.0.0" }
         }
+        Set-Alias New-DPUpdateHttpHandler Invoke-RestMethod
         function Invoke-RestMethod {
             Set-Content "$PSScriptRoot/lookup" -Value "attempted"
         }
     '
+}
+
+AfterAll {
+    [Net.Http.HttpClient]::DefaultProxy = $OriginalProxy
 }
 
 Describe 'Source module initialization' -Tag Unit {
@@ -60,17 +68,20 @@ Describe 'Source module initialization' -Tag Unit {
         (OfflinePreferences\Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
     }
 
-    It 'still checks for updates with valid enabled preferences' {
+    It 'imports with enabled preferences without checking for updates' {
         Set-Content "$TestDrive/Private/config.json" -Value '{"CheckForUpdates":true}'
         Import-Module $ModulePath -Force -ErrorAction Stop
-        "$TestDrive/Private/lookup" | Should -Exist
+        "$TestDrive/Private/lookup" | Should -Not -Exist
     }
 
     It 'returns no object or announcement when confirmation is declined' {
         $Script = Join-Path $TestDrive 'Decline.ps1'
         Set-Content "$TestDrive/Private/config.json" -Value '{"CheckForUpdates":false}'
+        Copy-Item "$PSScriptRoot/../UpdateGuard.ps1" $TestDrive
         Set-Content $Script -Value '
             $ErrorActionPreference = "Stop"
+            . "$PSScriptRoot/UpdateGuard.ps1"
+            Enable-BlockedUpdateProxy
             Import-Module "$PSScriptRoot/OfflinePreferences.psm1"
             $Output = @(Set-DPConfig -ShowLogo $false -Confirm -PassThru 6>&1)
             if ($Output.Count) { throw "Unexpected result" }

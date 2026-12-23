@@ -33,7 +33,7 @@ The reporter connected to both services this way. The Windows checks covered ass
 
 ### Prerequisites
 
-Use PowerShell **Core 7.4 or later** to import DLLPickle. Import makes the commands available and may check for updates. Preloading is optional.
+Use PowerShell **Core 7.4 or later** to import DLLPickle. Import makes the commands available. Gallery 2.4.0 can check for updates on import. Unreleased main does not. Preloading is optional.
 
 - [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. A newer host does not add another bundle.
 - Unreleased `main` selects 7.4 / .NET 8, 7.5 / .NET 9 or 7.6 / .NET 10. Preload rejects unknown lines (including 7.7) and CLR mismatches. See the [development matrix](docs/generated/Support-Matrix.md) and [dated lifecycle assessment](docs/Architecture.md) before selecting a runtime.
@@ -51,9 +51,23 @@ Or, with **Microsoft.PowerShell.PSResourceGet**:
 Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
+**Unreleased main** defaults to no update checks. A saved `true` stays enabled,
+even if an earlier version saved its default. To inspect and disable checks
+before either `Import-DPLibrary` or `Import-DPModuleProfile`, run these commands
+with the development module loaded. Stop on error.
+
+```powershell
+Get-DPConfig -ErrorAction Stop
+Set-DPConfig -CheckForUpdates $false -ErrorAction Stop
+```
+
+To opt in, use `Set-DPConfig -CheckForUpdates $true -ErrorAction Stop`.
+Only the first approved preload with checks enabled attempts a lookup per
+module instance. Preview and refusal leave that opportunity available.
+
 ### Inspect installed copies
 
-Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Gallery 2.4.0 can check for updates on import. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
 
 ```powershell
 Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop

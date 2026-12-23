@@ -1,6 +1,6 @@
 function Get-DPDefaultConfig {
     return @{
-        CheckForUpdates = $true
+        CheckForUpdates = $false
         ShowLogo        = $true
         SkipLibraries   = [string[]]@()
     }

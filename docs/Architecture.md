@@ -9,7 +9,7 @@ A single assembly load context can load only one version per simple assembly nam
 
 ### 1.1 Two tiers of functionality (and two different scopes)
 
-This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. Both manifests require Core 7.4 or later. Import exposes commands and can check for updates. Preload requires a separate call. Proposed 3.0.0 changes remain unqualified.
+This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) uses only `bin/net8.0`. Both manifests require Core 7.4 or later. Import exposes commands. On main, only a confirmed preload with `CheckForUpdates` enabled can contact update services, once per module instance after conflict checks. Preload requires a separate call. Proposed 3.0.0 changes remain unqualified.
 
 | Tier | Functions | Runtime requirement | What it does |
 | --- | --- | --- | --- |

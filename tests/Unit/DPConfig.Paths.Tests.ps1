@@ -50,7 +50,7 @@ Describe 'Per-user configuration paths' -Tag Unit {
                 [IO.File]::GetUnixFileMode($Path) | Should -Be ([IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
             }
             [IO.File]::Exists("$Override/DLLPickle/config.json") | Should -BeTrue
-            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
             (Get-DPConfig -ErrorAction Stop).ShowLogo | Should -BeFalse
         }
 
@@ -98,12 +98,12 @@ Describe 'Per-user configuration paths' -Tag Unit {
             @{ Kind = 'relative'; Setting = 'relative-dir' }
         ) {
             $env:XDG_CONFIG_HOME = $Setting
-            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
-            Set-DPConfig -CheckForUpdates $false -WhatIf
-            [IO.Directory]::Exists("$FixtureRoot/.config") | Should -BeFalse
-            Set-DPConfig -CheckForUpdates $false
-            [IO.File]::Exists("$DefaultDir/config.json") | Should -BeTrue
             (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
+            Set-DPConfig -CheckForUpdates $true -WhatIf
+            [IO.Directory]::Exists("$FixtureRoot/.config") | Should -BeFalse
+            Set-DPConfig -CheckForUpdates $true
+            [IO.File]::Exists("$DefaultDir/config.json") | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
         }
     } else {
         It 'uses roaming ApplicationData despite an XDG override on Windows' {
@@ -154,7 +154,7 @@ Describe 'Per-user configuration paths' -Tag Unit {
             $Failure.TargetObject | Should -BeExactly $LegacyFile
             [IO.Directory]::Exists($DefaultDir) | Should -BeFalse
             Set-DPConfig -Reset
-            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeTrue
+            (Get-DPConfig -ErrorAction Stop).CheckForUpdates | Should -BeFalse
             [IO.File]::ReadAllText($LegacyFile) | Should -BeExactly '{invalid'
         }
 

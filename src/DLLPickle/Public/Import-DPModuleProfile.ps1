@@ -6,8 +6,10 @@ function Import-DPModuleProfile {
     .DESCRIPTION
     Uses the same dependency plan as Import-DPLibrary. Preview native paths, DLL
     loads and global imports with -WhatIf -Verbose. Confirm once with -Confirm.
-    Neither preview nor refusal emits rows or consumes conflict warnings. Module
-    initialization can already have checked for updates.
+    Neither preview nor refusal emits rows or consumes conflict warnings.
+    With CheckForUpdates enabled, the first approved preload through either command
+    checks after loading, once per DLLPickle module instance even if the lookup fails.
+    Preview and refusal do not trigger checks. No updates are installed.
 
     Even when called from another module, imports target the global session.
     Relative paths are resolved before approval. Local bindings can still shadow

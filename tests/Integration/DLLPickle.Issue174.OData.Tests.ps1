@@ -107,7 +107,7 @@ Describe 'Issue 174 Az.Storage and ExchangeOnlineManagement OData reproduction' 
             -AdditionalModulePath $SyntheticModuleRoot `
             -OutputPath (Join-Path $ScenarioOutputRoot 'Issue174-AzStorageThenEXO-DLLPickle-Synthetic.json') `
             -Step @(
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import Az.Storage'; Script = 'Import-Module Az.Storage -Force' }
                 @{ Name = 'Import ExchangeOnlineManagement'; Script = 'Import-Module ExchangeOnlineManagement -Force' }
                 @{ Name = 'Connect ExchangeOnlineManagement'; Script = 'Connect-ExchangeOnline -ManagedIdentity -Organization synthetic.example' }
@@ -116,6 +116,9 @@ Describe 'Issue 174 Az.Storage and ExchangeOnlineManagement OData reproduction' 
 
         $Result.Success | Should -BeFalse
         $ImportDPLibraryStep = $Result.Steps | Where-Object Name -eq 'Import DLLPickle'
+        $ImportDPLibraryStep.Success | Should -BeTrue
+        $ImportDPLibraryStep.ImportResults | Should -Not -BeNullOrEmpty
+        @($ImportDPLibraryStep.ImportResults | Where-Object Status -EQ 'Failed') | Should -BeNullOrEmpty
         $LoadedODataCore = @($ImportDPLibraryStep.AssembliesAfter) | Where-Object Name -eq 'Microsoft.OData.Core'
         $LoadedODataCore | Should -BeNullOrEmpty
         $MailboxStep = $Result.Steps | Where-Object Name -eq 'Get EXO Mailbox'
@@ -148,7 +151,7 @@ Describe 'Issue 174 Az.Storage and ExchangeOnlineManagement OData reproduction' 
             -ModuleManifestPath $BuiltModuleManifestPath `
             -OutputPath (Join-Path $ScenarioOutputRoot 'Issue174-Live-AzStorageThenEXO.json') `
             -Step @(
-                @{ Name = 'Import DLLPickle'; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
+                @{ Name = 'Import DLLPickle'; GuardPreload = $true; Script = 'Import-Module $ScenarioModuleManifestPath -Force; Assert-ScenarioPreload; Import-DPLibrary -SuppressLogo -ShowLoaderExceptions' }
                 @{ Name = 'Import Az.Storage'; Script = 'Import-Module Az.Storage -Force' }
                 @{ Name = 'Import ExchangeOnlineManagement'; Script = 'Import-Module ExchangeOnlineManagement -Force' }
             )
@@ -156,4 +159,3 @@ Describe 'Issue 174 Az.Storage and ExchangeOnlineManagement OData reproduction' 
         $Result.Success | Should -BeTrue
     }
 }
-

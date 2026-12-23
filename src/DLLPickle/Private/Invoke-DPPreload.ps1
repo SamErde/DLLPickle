@@ -1,3 +1,5 @@
+$script:DPUpdateAttempted = $false
+
 function Invoke-DPPreload {
     [CmdletBinding()]
     param(
@@ -253,6 +255,23 @@ function Invoke-DPPreload {
         Invoke-DPConflictCheck
     } catch {
         Write-Verbose "Invoke-DPConflictCheck failed: $_"
+    }
+
+    # Only confirmed preloads reach this point. Keep HTTP out of planning and
+    # assembly selection, and reserve the attempt even when discovery fails.
+    if ($Plan.Settings.CheckForUpdates -and !$script:DPUpdateAttempted) {
+        $script:DPUpdateAttempted = $true
+        try {
+            $Update = Test-DPVersion -ErrorAction Stop -WarningAction SilentlyContinue
+            if ($Update.IsSuccess -and $Update.IsUpdateAvailable) {
+                Write-Warning "DLLPickle $($Update.LatestVersionString) is available. The highest discoverable installed version is $($Update.CurrentVersionString)."
+            }
+        } catch {
+            # Even a stopped advisory must not replace loader results.
+            if ($VerbosePreference -eq 'Continue') {
+                Write-Verbose 'The optional DLLPickle update check or notice was interrupted.'
+            }
+        }
     }
 
     $Results

@@ -45,7 +45,7 @@ Describe 'Configuration contract regressions' -Tag 'Unit' {
         [System.IO.File]::WriteAllText($FixturePath, $Json)
         $ReadErrors = @()
         $Result = Get-DPConfig -ErrorAction SilentlyContinue -ErrorVariable ReadErrors
-        $Result.CheckForUpdates | Should -BeTrue
+        $Result.CheckForUpdates | Should -BeFalse
         $Result.ShowLogo | Should -BeTrue
         @($Result.SkipLibraries) | Should -HaveCount 0
         @($ReadErrors | Where-Object FullyQualifiedErrorId -EQ 'DPConfigReadFailed,Get-DPConfig') | Should -HaveCount 1
@@ -71,7 +71,7 @@ Describe 'Configuration contract regressions' -Tag 'Unit' {
     ) {
         [System.IO.File]::WriteAllText($FixturePath, $Json)
         $Result = Get-DPConfig -ErrorAction Stop
-        $Result.CheckForUpdates | Should -BeTrue
+        $Result.CheckForUpdates | Should -BeFalse
         $Result.ShowLogo | Should -BeTrue
         @($Result.SkipLibraries) | Should -HaveCount 0
         @($Result.PSObject.Properties.Name) | Should -HaveCount 3
@@ -125,7 +125,7 @@ Describe 'Seeded configuration properties' -Tag 'Unit', 'GeneratedInput' {
             [System.IO.File]::WriteAllText($FixturePath, $Json)
             $ReadErrors = @()
             $Result = Get-DPConfig -ErrorAction SilentlyContinue -ErrorVariable ReadErrors
-            $Result.CheckForUpdates | Should -BeTrue -Because $Diagnostic
+            $Result.CheckForUpdates | Should -BeFalse -Because $Diagnostic
             $Result.ShowLogo | Should -BeTrue -Because $Diagnostic
             @($Result.SkipLibraries) | Should -HaveCount 0 -Because $Diagnostic
             @($ReadErrors | Where-Object FullyQualifiedErrorId -EQ 'DPConfigReadFailed,Get-DPConfig') |

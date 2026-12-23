@@ -10,6 +10,33 @@ BeforeAll {
         throw 'The integration-test process does not match exactly one supported runtime profile.'
     }
     $TargetFramework = [string]$RuntimeProfile[0].targetFramework
+    function Invoke-PackagePreload {
+        param([switch]$LoaderDetails)
+        $Probe = {
+            param($Manifest, $Guard, $Details)
+            $ErrorActionPreference = 'Stop'
+            $env:PSModulePath = Join-Path $PSHOME Modules
+            . $Guard
+            Initialize-UpdateFixture "$PSScriptRoot/preferences"
+            $null = New-Item "$FixtureDirectory/DLLPickle" -ItemType Directory -Force
+            Set-Content "$FixtureDirectory/DLLPickle/config.json" '{"CheckForUpdates":false,"ShowLogo":false}'
+            Import-Module $Manifest -Force
+            Assert-UpdateFixture $Manifest
+            $Options = @{ SuppressLogo = $true }
+            if ($Details -eq 'True') {
+                $Options.ShowLoaderExceptions = $true
+                $Options.Verbose = $true
+            }
+            $Rows = @(Import-DPLibrary @Options 4>&1 | Where-Object { $_.PSObject.Properties['Status'] })
+            if (!$Rows.Count -or $FixtureAttempts) { throw 'Missing load results or unexpected update' }
+            ConvertTo-Json -InputObject $Rows -Compress -Depth 5
+        }
+        $Path = Join-Path $TestDrive 'PackagePreload.ps1'
+        Set-Content $Path $Probe.ToString()
+        $Output = & "$PSHOME/pwsh" -NoProfile -NonInteractive -File $Path $BuiltModuleManifestPath "$PSScriptRoot/../UpdateGuard.ps1" $LoaderDetails.IsPresent 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($Output -join ' ')
+        $Output | ConvertFrom-Json -ErrorAction Stop
+    }
 }
 
 Describe 'Built module integration validation' -Tag 'Integration' {
@@ -19,7 +46,9 @@ Describe 'Built module integration validation' -Tag 'Integration' {
 
         # The synthetic service names and module initialization stay in a clean child.
         $Probe = {
-            param($Manifest)
+            param($Manifest, $Guard)
+            . $Guard
+            Enable-BlockedUpdateProxy
             $ErrorActionPreference = 'Stop'
             $env:PSModulePath = Join-Path $PSHOME Modules
             function Read-RankNineConfig {
@@ -27,16 +56,18 @@ Describe 'Built module integration validation' -Tag 'Integration' {
                 param($LiteralPath, [switch]$Raw, [switch]$AsByteStream)
                 if (!$Raw -or !$AsByteStream -or [IO.Path]::GetFileName($LiteralPath) -ne 'config.json') { throw 'Unexpected read' }
                 $script:FixtureRead = $true
-                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false}')
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":true}')
             }
             $script:FixtureRead = $false
             Set-Alias -Name Get-Content -Value Read-RankNineConfig -Scope Local
             try {
                 Import-Module $Manifest
+                if ($script:FixtureRead) { throw 'Import read preferences' }
+                if (!(Get-DPConfig -ErrorAction Stop).CheckForUpdates) { throw 'Wrong fixture' }
             } finally {
                 Remove-Alias -Name Get-Content -Scope Local
             }
-            if (!$script:FixtureRead) { throw 'Module initialization did not read the isolated config.' }
+            if (!$script:FixtureRead) { throw 'Getter did not read the isolated config.' }
             foreach ($Name in 'Az.Storage', 'ExchangeOnlineManagement') {
                 New-Module -Name $Name -ScriptBlock { Export-ModuleMember } | Import-Module -Scope Local
             }
@@ -57,7 +88,7 @@ Describe 'Built module integration validation' -Tag 'Integration' {
         }
         $File = Join-Path $TestDrive CheckCatalog.ps1
         Set-Content -LiteralPath $File -Value $Probe.ToString()
-        $Output = & (Join-Path $PSHOME pwsh) -NoProfile -NonInteractive -File $File $BuiltModuleManifestPath 2>&1
+        $Output = & (Join-Path $PSHOME pwsh) -NoProfile -NonInteractive -File $File $BuiltModuleManifestPath "$PSScriptRoot/../UpdateGuard.ps1" 2>&1
         $LASTEXITCODE | Should -Be 0 -Because ($Output -join [Environment]::NewLine)
         $Result = $Output | ConvertFrom-Json
         $Result.ModuleRoot | Should -Be $Root
@@ -79,11 +110,7 @@ Describe 'Built module integration validation' -Tag 'Integration' {
     It 'imports DLL dependencies cleanly in PowerShell 7.4+' {
         Test-Path $BuiltModuleManifestPath | Should -BeTrue
 
-        Remove-Module DLLPickle -Force -ErrorAction SilentlyContinue
-        Import-Module $BuiltModuleManifestPath -Force
-
-        $Result = Import-DPLibrary -SuppressLogo -ShowLoaderExceptions -Verbose 4>&1
-        $ImportResults = @($Result | Where-Object { $_.PSObject.Properties.Name -contains 'Status' })
+        $ImportResults = @(Invoke-PackagePreload -LoaderDetails)
 
         @($ImportResults | Where-Object Status -EQ 'Failed') | Should -BeNullOrEmpty
     }
@@ -99,11 +126,8 @@ Describe 'Built module integration validation' -Tag 'Integration' {
         Join-Path $BinPath 'Azure.Core.dll' | Should -Not -Exist
         Join-Path $BinPath 'System.ClientModel.dll' | Should -Not -Exist
 
-        Remove-Module DLLPickle -Force -ErrorAction SilentlyContinue
-        Import-Module $BuiltModuleManifestPath -Force
-
         # Behavioral invariant: Import-DPLibrary must not report Azure.Core among preloaded assemblies.
-        $ImportResults = @(Import-DPLibrary -SuppressLogo)
+        $ImportResults = @(Invoke-PackagePreload)
         @($ImportResults | Where-Object AssemblyName -EQ 'Azure.Core') | Should -BeNullOrEmpty
         @($ImportResults | Where-Object DLLName -EQ 'Azure.Core.dll') | Should -BeNullOrEmpty
     }
@@ -120,12 +144,9 @@ Describe 'Built module integration validation' -Tag 'Integration' {
         Join-Path $BinPath 'Microsoft.Extensions.DependencyInjection.Abstractions.dll' | Should -Not -Exist
         Join-Path $BinPath 'Microsoft.Extensions.Logging.Abstractions.dll' | Should -Not -Exist
 
-        Remove-Module DLLPickle -Force -ErrorAction SilentlyContinue
-        Import-Module $BuiltModuleManifestPath -Force
-
         # Behavioral invariant: Import-DPLibrary must not report them among preloaded assemblies,
         # and Microsoft.IdentityModel.Tokens must still load successfully without them bundled.
-        $ImportResults = @(Import-DPLibrary -SuppressLogo)
+        $ImportResults = @(Invoke-PackagePreload)
         @($ImportResults | Where-Object DLLName -Like 'Microsoft.Extensions.*') | Should -BeNullOrEmpty
         $Tokens = $ImportResults | Where-Object DLLName -EQ 'Microsoft.IdentityModel.Tokens.dll'
         $Tokens.Status | Should -Not -Be 'Failed'
@@ -135,9 +156,7 @@ Describe 'Built module integration validation' -Tag 'Integration' {
         $BinPath = Join-Path (Split-Path -Path $BuiltModuleManifestPath -Parent) (Join-Path 'bin' $TargetFramework)
         Join-Path $BinPath 'System.Security.Cryptography.ProtectedData.dll' | Should -Exist
 
-        Remove-Module DLLPickle -Force -ErrorAction SilentlyContinue
-        Import-Module $BuiltModuleManifestPath -Force
-        $ImportResults = @(Import-DPLibrary -SuppressLogo)
+        $ImportResults = @(Invoke-PackagePreload)
         $ProtectedDataResults = @($ImportResults | Where-Object DLLName -EQ 'System.Security.Cryptography.ProtectedData.dll')
         $IsWindowsHost = [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows)
 

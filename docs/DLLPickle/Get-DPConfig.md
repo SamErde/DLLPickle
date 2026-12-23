@@ -46,7 +46,10 @@ Nesting is limited to 64 levels. Quoted or numeric booleans, a scalar filename
 or a non-string array entry invalidate the entire configuration.
 
 **Both versions** return defaults without an error if the file is missing.
-`CheckForUpdates` and `ShowLogo` default to true and the skip list is empty.
+Both default to an empty skip list and `ShowLogo` true. `CheckForUpdates` defaults
+to false on unreleased main and true in Gallery 2.4.0. A saved true stays
+enabled, even when an older version wrote it as a default. Inspecting or
+changing preferences on main never triggers an update check.
 If reading the file or parsing JSON raises an error, `Get-DPConfig` reports `DPConfigReadFailed` and
 returns all three defaults. Main also does this for validation failures.
 With `-ErrorAction Stop`, a reported error stops the command before it returns
