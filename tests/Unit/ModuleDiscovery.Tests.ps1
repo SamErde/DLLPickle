@@ -428,4 +428,249 @@ Describe 'Module discovery' {
         $Expected = if ($Distinct) { $FirstCopy } else { $SecondCopy }
         (Get-ModuleImportCandidate DPRoot -ErrorAction Stop).ModuleBase | Should -Be $Expected
     }
+
+    It 'returns a file row from the first candidate for an exact DLL leaf' {
+        $Base = Initialize-TestInstallation $First DPInventory
+        $Other = Initialize-TestInstallation $Second DPInventory '2.0.0'
+        foreach ($Folder in $Base, $Other) {
+            Copy-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll" -Destination "$Folder/Shared.dll"
+        }
+        Copy-Item -LiteralPath "$Base/Shared.dll" -Destination "$Base/Shared.dll.bak"
+        $Rows = @(Get-DPModuleDll -ModuleName DPInventory, DPInventory -FileName shared.dll -ErrorAction Stop)
+        $Rows.Count | Should -Be 1
+        $Rows[0].PSTypeNames[0] | Should -BeExactly 'DLLPickle.ModuleDll'
+        $Rows[0].ModuleName | Should -BeExactly DPInventory
+        $Rows[0].ModuleVersion | Should -Be ([version]'1.0.0')
+        $Rows[0].ModuleBase | Should -BeExactly $Base
+        $Rows[0].FileName | Should -BeExactly 'Shared.dll'
+        $Rows[0].RelativePath | Should -BeExactly 'Shared.dll'
+        $Rows[0].FullName | Should -BeExactly (Join-Path $Base Shared.dll)
+    }
+
+    It 'keeps raw file product and managed identity metadata separate' {
+        $Row = Get-DPModuleDll -ModuleName DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+        $Row.PSObject.Properties.Name | Should -Be @(
+            'ModuleName', 'ModuleVersion', 'ModuleBase', 'FileName', 'RelativePath', 'FullName',
+            'FileVersion', 'FileVersionRaw', 'ProductName', 'ProductVersion', 'AssemblyName', 'AssemblyVersion'
+        )
+        $Row.ModuleVersion | Should -BeOfType [version]
+        $Row.FileVersion | Should -BeOfType [version]
+        $Row.FileVersion | Should -Be ([version]'6.9.0.0')
+        $Row.FileVersionRaw | Should -BeExactly '6.9.0.0'
+        $Row.ProductVersion | Should -BeExactly '9.8.7.6'
+        $Row.AssemblyName | Should -Match '^Fixture[0-9a-f]{32}$'
+        $Row.AssemblyVersion | Should -BeOfType [version]
+        $Row.AssemblyVersion | Should -Be ([version]'1.2.3.4')
+    }
+
+    It 'inspects the exact older piped installation once even alongside a resolved candidate' {
+        $Old = Initialize-TestInstallation $First DPExact '1.0.0'
+        $New = Initialize-TestInstallation $First DPExact '2.0.0'
+        Initialize-TestLibrary $Old '6.10.0.0'
+        Initialize-TestLibrary $New '6.9.0.0'
+        $Selected = Get-Module -ListAvailable -Name DPExact | Where-Object Version -EQ ([version]'1.0.0')
+        $Candidate = Get-ModuleImportCandidate DPExact
+        $Rows = @($Selected, $Selected, $Candidate | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        $Rows.ModuleBase | Should -BeExactly @($Old, $New)
+    }
+
+    It 'retains nonmanaged copies without fabricating a file or assembly version' {
+        $Base = Initialize-TestInstallation $First DPNative
+        Set-Content -LiteralPath "$Base/Native.dll" -Value 'no managed metadata'
+        $Row = Get-DPModuleDll -ModuleName DPNative -FileName Native.dll -ErrorAction Stop
+        $Row.FileName | Should -BeExactly Native.dll
+        $Row.FileVersion | Should -BeNullOrEmpty
+        $Row.FileVersionRaw | Should -BeNullOrEmpty
+        $Row.AssemblyVersion | Should -BeNullOrEmpty
+        $Row.AssemblyName | Should -BeNullOrEmpty
+    }
+
+    It 'orders all piped copies numerically with unknowns last and ordinal name and path ties' {
+        $Base = Initialize-TestInstallation $First DPOrder
+        Initialize-TestLibrary "$Base/z" '6.9.0.0'
+        Initialize-TestLibrary "$Base/a" '6.9.0.0'
+        Initialize-TestLibrary "$Base/new" '6.10.0.0'
+        Set-Content -LiteralPath "$Base/Microsoft.Identity.Client.dll" -Value 'no metadata'
+        $Modules = Get-Module -ListAvailable -Name DPOrder, DPAlpha
+        $Rows = @($Modules | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        $Rows.Count | Should -Be 5
+        $Rows.ModuleName | Should -BeExactly @('DPOrder', 'DPAlpha', 'DPOrder', 'DPOrder', 'DPOrder')
+        $Rows[0].FileVersion | Should -Be ([version]'6.10.0.0')
+        $Rows[2].RelativePath | Should -BeExactly (Join-Path a Microsoft.Identity.Client.dll)
+        $Rows[3].RelativePath | Should -BeExactly (Join-Path z Microsoft.Identity.Client.dll)
+        $Rows[4].FileVersion | Should -BeNullOrEmpty
+    }
+
+    It 'rejects filename patterns and paths before discovery' {
+        foreach ($Invalid in 'Shared', '*.dll', 'A?.dll', '[ab].dll', 'a/b.dll', 'a\b.dll', 'C:file.dll', ('a' + [char]0 + '.dll')) {
+            { Get-DPModuleDll -ModuleName DPAlpha -FileName $Invalid -ErrorAction Stop } | Should -Throw '*FileName*'
+        }
+    }
+
+    It 'distinguishes an absent file from failed candidates without broadening the search' {
+        $null = Initialize-TestInstallation $First DPAbsentFile
+        $Records = @(Get-DPModuleDll -ModuleName DPAbsentFile -FileName Nothing.dll -Verbose -ErrorAction Stop 4>&1)
+        @($Records | Where-Object { $_ -isnot [System.Management.Automation.VerboseRecord] }).Count | Should -Be 0
+        $Records.Message -join ' ' | Should -Match 'No .*Nothing.dll.*DPAbsentFile'
+
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
+            if ($Path -or @($LiteralPath).Count -ne 1 -or $LiteralPath[0] -cne $Alpha -or $FollowSymlink) {
+                throw 'Recursive search escaped the candidate'
+            }
+            Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
+        }
+        $Rows = @(Get-DPModuleDll -ModuleName DPMissing, DPAbsent -FileName Nothing.dll -ErrorAction SilentlyContinue -ErrorVariable Missing)
+        $Rows.Count | Should -Be 0
+        $Missing.Count | Should -Be 2
+        Should -Invoke Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } -Exactly -Times 0
+        $Names = $null, ' ', 'DPAlpha', 'DPMissing'
+        $Valid = Get-DPModuleDll -ModuleName $Names -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue -ErrorVariable Problems
+        $Valid.ModuleBase | Should -BeExactly $Alpha
+        $Problems.Count | Should -Be 3
+        { Get-DPModuleDll -ModuleName DPMissing, DPAlpha -FileName Nothing.dll -ErrorAction Stop } | Should -Throw '*DPMissing*'
+    }
+
+    It 'rejects stale and linked installations before recursion while keeping a valid peer' {
+        $Gone = Initialize-TestInstallation $First DPGone
+        $Linked = Initialize-TestInstallation $First DPParent
+        $Redirect = Initialize-TestInstallation $First DPRedirect
+        $Selections = @(Get-Module -ListAvailable -Name DPGone, DPParent, DPRedirect)
+        $Selections.Count | Should -Be 3
+        Rename-Item -LiteralPath "$Gone/DPGone.psd1" -NewName old.psd1
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $Parent = Split-Path $Linked
+        Move-Item -LiteralPath $Parent -Destination "$TestDrive/savedParent"
+        $null = New-Item -Path $Parent -ItemType $LinkType -Target "$TestDrive/savedParent"
+        Move-Item -LiteralPath $Redirect -Destination "$TestDrive/savedVersion"
+        $null = New-Item -Path $Redirect -ItemType $LinkType -Target "$TestDrive/savedVersion"
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
+            if ($LiteralPath[0] -cne $Alpha) { throw 'Invalid recursion' }
+            Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
+        }
+        $Selections += Get-ModuleImportCandidate DPAlpha
+        $Rows = @($Selections | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue -ErrorVariable Problems)
+        $Rows.Count | Should -Be 1
+        $Rows[0].ModuleBase | Should -BeExactly $Alpha
+        $Problems.Count | Should -Be 3
+        Should -Invoke Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } -Exactly -Times 1
+        { $Selections | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*installation*'
+    }
+
+    It 'reports an inaccessible installation without claiming a successful empty search' {
+        $Base = Initialize-TestInstallation $First DPDenied
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse -and $LiteralPath[0] -eq $Base } {
+            throw [UnauthorizedAccessException]::new('Access denied')
+        }
+        $Records = @(Get-DPModuleDll -ModuleName DPDenied, DPAlpha -FileName Microsoft.Identity.Client.dll -Verbose -ErrorVariable Problems -ErrorAction SilentlyContinue 4>&1)
+        $Rows = @($Records | Where-Object { $_ -isnot [System.Management.Automation.VerboseRecord] })
+        $Rows.Count | Should -Be 1
+        $Rows[0].ModuleName | Should -BeExactly DPAlpha
+        $Problems[-1].ToString() | Should -Match 'DPDenied'
+        $Records.Message -join ' ' | Should -Not -Match 'No .*found in .*DPDenied'
+        { Get-DPModuleDll -ModuleName DPDenied -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*DPDenied*'
+    }
+
+    It 'ignores caller link traversal defaults for file rows and MSAL summaries' {
+        $Base = Initialize-TestInstallation $First DPNoLinks
+        $Outside = Initialize-TestInstallation $Second DPOutside
+        Initialize-TestLibrary $Outside '9.0.0.0'
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $null = New-Item "$Base/redirect" -ItemType $LinkType -Target $Outside
+        if (!$IsWindows) {
+            $null = New-Item "$Base/Microsoft.Identity.Client.dll" -ItemType SymbolicLink -Target "$Outside/Microsoft.Identity.Client.dll"
+        }
+        & (Get-Module DLLPickle) {
+            $PSDefaultParameterValues = @{ 'Get-ChildItem:FollowSymlink' = $true }
+            Get-DPModuleDll -ModuleName DPNoLinks -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+            Get-ModulesWithVersionSortedIdentityClient DPNoLinks -ErrorAction Stop
+        } | Should -BeNullOrEmpty
+    }
+
+    It 'shows file rows and exact installation help without importing modules or loading inspected assemblies' {
+        $Output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command {
+            param($Manifest, $Root)
+            $ErrorActionPreference = 'Stop'
+            function global:Invoke-RestMethod { throw 'Offline test' }
+            Import-Module $Manifest -Force
+            $env:PSModulePath = $Root
+            $Row = Get-Module -ListAvailable -Name DPAlpha | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll
+            $Help = Get-Help DLLPickle\Get-DPModuleDll -Parameter InputObject
+            [pscustomobject]@{
+                Source = (Get-Command Get-DPModuleDll).Module.ModuleBase
+                Help = $Help.Description.Text -join ' '
+                View = $Row | Out-String -Width 300
+                Imported = [bool](Get-Module DPAlpha)
+                Loaded = $Row.AssemblyName -in [AppDomain]::CurrentDomain.GetAssemblies().GetName().Name
+            } | ConvertTo-Json -Compress
+        } -Args $Manifest, $First
+        $LASTEXITCODE | Should -Be 0
+        $Report = $Output | ConvertFrom-Json
+        $Report.Source | Should -BeExactly (Split-Path $Manifest)
+        $Report.Imported | Should -BeFalse
+        $Report.Loaded | Should -BeFalse
+        $Report.Help | Should -Match 'exact installation'
+        $Report.View | Should -Match 'ModuleName\s+ModuleVersion\s+FileVersion\s+RelativePath'
+        $Report.View | Should -Not -Match 'FullName'
+    }
+
+    It 'rejects an unrelated directory overlaid on a file-backed object without searching it' {
+        $Selected = Get-Module -ListAvailable -Name DPAlpha
+        $Selected | Add-Member -MemberType NoteProperty -Name ModuleBase -Value $First -Force
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } { throw 'Unexpected search' }
+        { $Selected | Get-DPModuleDll -FileName Anything.dll -ErrorAction Stop } | Should -Throw '*installation*'
+        Should -Invoke Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } -Exactly -Times 0
+    }
+
+    It 'reports a locked DLL while retaining its path and accessible peers' {
+        $Base = Initialize-TestInstallation $First DPLocked
+        Initialize-TestLibrary $Base '5.3.0.0'
+        $Path = Join-Path $Base Microsoft.Identity.Client.dll
+        $Lock = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $Rows = @(Get-DPModuleDll -ModuleName DPLocked, DPAlpha -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue -ErrorVariable Problems)
+            $Rows.Count | Should -Be 2
+            $Rows.ModuleName | Should -Contain 'DPAlpha'
+            $Locked = $Rows | Where-Object ModuleName -EQ DPLocked
+            $Locked.FullName | Should -BeExactly $Path
+            $Locked.AssemblyName | Should -BeNullOrEmpty
+            $Problems[-1].ToString() | Should -Match 'DPLocked'
+            { Get-DPModuleDll -ModuleName DPLocked -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*DPLocked*'
+        } finally {
+            $Lock.Dispose()
+        }
+    }
+
+    It 'uses the validated installation even when an extended property changes between reads' {
+        $Selected = Get-Module -ListAvailable -Name DPAlpha
+        $State = @{ Reads = 0; Base = $Alpha; Parent = $First }
+        $Getter = {
+            $State.Reads++
+            if ($State.Reads -le 3) { return $State.Base }
+            $State.Parent
+        }.GetNewClosure()
+        $Selected | Add-Member -MemberType ScriptProperty -Name ModuleBase -Value $Getter -Force
+        Mock Get-ChildItem -ModuleName DLLPickle -ParameterFilter { $Recurse } {
+            if ($LiteralPath[0] -cne $Alpha) { throw 'Unexpected search' }
+            Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
+        }
+        $Row = $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+        $Row.ModuleBase | Should -BeExactly $Alpha
+    }
+
+    It 'attributes a shared path to its closest selected installation in either order' {
+        $Outer = Initialize-TestInstallation $First DPOuter
+        $Nested = Initialize-TestInstallation $Outer DPInner
+        Initialize-TestLibrary $Nested '7.0.0.0'
+        $Parent = Get-Module -ListAvailable -Name DPOuter
+        $Child = Get-Module -ListAvailable -Name "$Nested/DPInner.psd1"
+        $Child.ModuleBase | Should -BeExactly $Nested
+        $Forward = @($Parent, $Child | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        $Reverse = @($Child, $Parent | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop)
+        foreach ($Rows in $Forward, $Reverse) {
+            $Rows.Count | Should -Be 1
+            $Rows[0].ModuleName | Should -BeExactly DPInner
+            $Rows[0].ModuleBase | Should -BeExactly $Nested
+            $Rows[0].RelativePath | Should -BeExactly Microsoft.Identity.Client.dll
+        }
+    }
 }

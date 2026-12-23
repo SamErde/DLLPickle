@@ -126,9 +126,22 @@ Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
 `ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
 
 **Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
-An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
+With the deprecated MSAL summary, an array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
 For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
 Use `-ErrorAction Stop` if you need to stop at the first error.
+
+**Next release (unreleased).** To see every file, use [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) in a separate session with the development module imported. Gallery 2.4.0 does not include it.
+
+```powershell
+$names = 'Az.Accounts', 'ExchangeOnlineManagement'
+Get-DPModuleDll -ModuleName $names -FileName Microsoft.Identity.Client.dll
+Get-Module -ListAvailable -Name Az.Accounts |
+    Get-DPModuleDll -FileName Azure.Core.dll |
+    Format-List *
+```
+
+Names select estimated candidates. Piped module objects preserve the exact installations you selected.
+Compare `RelativePath` and `FileVersion` for each copy. A blank version means the version was unavailable or could not be parsed.
 
 For a Windows PowerShell installation outside `PSModulePath`, supply an existing root directly. For example, on Windows check the current user's Documents folder.
 

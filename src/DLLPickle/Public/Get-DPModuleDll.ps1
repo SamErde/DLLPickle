@@ -1,0 +1,146 @@
+function Get-DPModuleDll {
+    <#
+    .SYNOPSIS
+    Compares copies of one DLL in selected module installations.
+
+    .DESCRIPTION
+    Returns one row per distinct matching path without importing the selected modules or loading their DLLs.
+    Results sort by descending numeric file version (unknown last), then module name and full path.
+    A missing or inaccessible installation produces a nonterminating error. Use -ErrorAction Stop for
+    complete results and -Verbose to see successful searches without a match.
+    Searches skip linked files and directory links.
+    If selected installations overlap, the closest module base owns the file, then the first name
+    in ordinal order. An inaccessible assembly identity raises a read error and leaves the file visible
+    unless you use -ErrorAction Stop. A native DLL has no managed identity.
+    File inventory cannot predict runtime binding, compatibility or a safe import order.
+
+    .PARAMETER ModuleName
+    Literal module names. Get-ModuleImportCandidate estimates the installation for each name.
+
+    .PARAMETER InputObject
+    A file-backed PSModuleInfo. Pipe a module to inspect that exact installation without resolving its name again.
+
+    .PARAMETER FileName
+    Literal DLL filename including the extension. Matching ignores case. Paths and patterns are invalid.
+
+    .INPUTS
+    System.Management.Automation.PSModuleInfo
+
+    .OUTPUTS
+    DLLPickle.ModuleDll. FileVersion and AssemblyVersion are nullable versions. FileVersionRaw preserves
+    the original file version text. Use Format-List * to inspect full paths and product and assembly metadata.
+
+    .EXAMPLE
+    Get-DPModuleDll -ModuleName Az.Accounts, ExchangeOnlineManagement -FileName Microsoft.Identity.Client.dll
+    Compare every MSAL copy in the estimated import candidates.
+
+    .EXAMPLE
+    Get-Module -ListAvailable -Name Az.Accounts | Get-DPModuleDll -FileName Azure.Core.dll | Format-List *
+    Inspect Azure.Core.dll in all returned installations.
+    #>
+    [CmdletBinding(PositionalBinding = $false)]
+    [OutputType('DLLPickle.ModuleDll')]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'Name')]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string[]]$ModuleName,
+
+        [Parameter(Mandatory, ValueFromPipeline, ParameterSetName = 'Installation')]
+        [System.Management.Automation.PSModuleInfo]$InputObject,
+
+        [Parameter(Mandatory)]
+        [ValidateScript({
+                $_ -notmatch '[\x00\\/:*?\[\]]' -and $_.Length -gt 4 -and $_.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)
+            }, ErrorMessage = 'FileName must be a literal DLL filename without paths or wildcard patterns.')]
+        [string]$FileName
+    )
+
+    begin {
+        $ByPath = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    }
+
+    process {
+        $Modules = if ($PSCmdlet.ParameterSetName -eq 'Name') {
+            Get-ModuleImportCandidate -Name $ModuleName
+        } else {
+            $InputObject
+        }
+        foreach ($Module in $Modules) {
+            # Use the same native values for validation, traversal and the returned row.
+            # Extended properties can shadow the installation selected by Get-Module.
+            $ModuleBase = $Module.PSBase.ModuleBase
+            $Name = $Module.PSBase.Name
+            $ModuleVersion = $Module.PSBase.Version
+            if ($PSCmdlet.ParameterSetName -eq 'Installation') {
+                $Path = $Module.PSBase.Path
+                $Base = if ($ModuleBase -and [IO.Path]::IsPathFullyQualified($ModuleBase)) { [IO.DirectoryInfo]::new($ModuleBase) }
+                $Version = $null
+                if (![string]::Equals($Module.ModuleBase, $ModuleBase, [StringComparison]::Ordinal) -or
+                    ![string]::Equals($Module.Path, $Path, [StringComparison]::Ordinal) -or
+                    !$Base.Exists -or !$Base.Parent -or $Base.LinkTarget -or
+                    ([version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget) -or
+                    !$Path -or ![IO.Path]::IsPathFullyQualified($Path) -or ![IO.File]::Exists($Path)) {
+                    Write-Error "No usable installation of '$Name' at '$ModuleBase'." -Category ObjectNotFound -TargetObject $Module
+                    continue
+                }
+            }
+            try {
+                $Files = Get-DPDllFile -ModuleBase $ModuleBase -FileName $FileName -ErrorAction Stop
+            } catch {
+                Write-Error "Cannot inspect '$Name' at '$ModuleBase': $_" -Category ReadError -TargetObject $ModuleBase
+                continue
+            }
+            if (!$Files) {
+                Write-Verbose "No '$FileName' found in $ModuleBase."
+                continue
+            }
+            foreach ($File in $Files) {
+                # Nested selections can reach the same file. Prefer the closest base, then the ordinal name.
+                $Previous = $ByPath[$File.FullName]
+                if ($Previous -and ($Previous.ModuleBase.Length -gt $ModuleBase.Length -or
+                        ($Previous.ModuleBase.Length -eq $ModuleBase.Length -and [string]::CompareOrdinal($Previous.ModuleName, $Name) -le 0))) {
+                    continue
+                }
+                $Info = $File.VersionInfo
+                $Identity = try {
+                    [Reflection.AssemblyName]::GetAssemblyName($File.FullName)
+                } catch [BadImageFormatException] {
+                    # Native DLLs and malformed images can still have useful file metadata.
+                    $null
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    Write-Error "Cannot read assembly identity for '$($File.FullName)': $_" -Category ReadError -TargetObject $File.FullName
+                    $null
+                }
+                $ByPath[$File.FullName] = [pscustomobject]@{
+                    PSTypeName      = 'DLLPickle.ModuleDll'
+                    ModuleName      = $Name
+                    ModuleVersion   = $ModuleVersion
+                    ModuleBase      = $ModuleBase
+                    FileName        = $File.Name
+                    RelativePath    = [IO.Path]::GetRelativePath($ModuleBase, $File.FullName)
+                    FullName        = $File.FullName
+                    FileVersion     = $File.FileVersion
+                    FileVersionRaw  = $Info.FileVersion
+                    ProductName     = $Info.ProductName
+                    ProductVersion  = $Info.ProductVersion
+                    AssemblyName    = $Identity.Name
+                    AssemblyVersion = $Identity.Version
+                }
+            }
+        }
+    }
+
+    end {
+        [object[]]$Results = @($ByPath.Values)
+        [array]::Sort[object]($Results, [Comparison[object]] {
+                param($Left, $Right)
+                $Order = [System.Collections.Comparer]::DefaultInvariant.Compare($Right.FileVersion, $Left.FileVersion)
+                if ($Order) { return $Order }
+                $Order = [string]::CompareOrdinal($Left.ModuleName, $Right.ModuleName)
+                if ($Order) { return $Order }
+                return [string]::CompareOrdinal($Left.FullName, $Right.FullName)
+            })
+        $Results
+    }
+}

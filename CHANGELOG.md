@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Added [Get-DPModuleDll](docs/DLLPickle/Get-DPModuleDll.md) to compare every copy of a DLL in selected installations. The MSAL summary `Get-ModulesWithVersionSortedIdentityClient` is deprecated and remains available throughout the first major release containing its successor.
+
 - Working on updates to replace PlatyPS documentation creation with the new Microsoft.PowerShell.PlatyPS module. (PRs and other help would be welcomed!)
 - [#373](https://github.com/SamErde/DLLPickle/issues/373) holds all releases before checkout during the 3.0.0 transition. Keep the legacy publisher and NuGet auto-approval workflow disabled. See [Architecture §8](docs/Architecture.md#81-release-sequence).
 - Documented the unresolved review-thread maintenance workflow so review threads are not resolved as a substitute for code, test, or documentation changes (GAP-010).

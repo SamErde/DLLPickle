@@ -143,6 +143,8 @@ scope and module base on unreleased main.
 
 ## RELATED LINKS
 
+[Get-DPModuleDll](Get-DPModuleDll.md)
+
 [Get-ModulesWithVersionSortedIdentityClient](Get-ModulesWithVersionSortedIdentityClient.md)
 
 [Get-ModulesWithDependency](Get-ModulesWithDependency.md)
