@@ -2,6 +2,30 @@
 <Configuration>
     <ViewDefinitions>
         <View>
+            <Name>DLLPickle.ModuleDll</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.ModuleDll</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Label>ModuleName</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>ModuleVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>FileVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>RelativePath</Label></TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>ModuleName</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>ModuleVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>FileVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>RelativePath</PropertyName></TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.PSResourceInfo</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.PSResourceInfo</TypeName>
@@ -61,6 +85,10 @@
                             <ListItem>
                                 <Label>Version</Label>
                                 <PropertyName>Version</PropertyName>
+                            </ListItem>
+                            <ListItem>
+                                <Label>Scope</Label>
+                                <PropertyName>Scope</PropertyName>
                             </ListItem>
                             <ListItem>
                                 <Label>ModuleBase</Label>
@@ -198,6 +226,32 @@
                             <TableColumnItem>
                                 <PropertyName>FileName</PropertyName>
                             </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
+            <Name>DLLPickle.ImportDPBaseProfileResult</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.ImportDPBaseProfileResult</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Width>18</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>32</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>14</Width></TableColumnHeader>
+                    <TableColumnHeader><Width>10</Width></TableColumnHeader>
+                    <TableColumnHeader />
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>Kind</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Name</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Version</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Status</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>Error</PropertyName></TableColumnItem>
                         </TableColumnItems>
                     </TableRowEntry>
                 </TableRowEntries>

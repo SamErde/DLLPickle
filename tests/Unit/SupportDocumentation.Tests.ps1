@@ -185,6 +185,11 @@ Describe 'Generated support documentation' -Tag 'Unit' {
         $SupportMatrix | Should -Match 'multi-pwsh.*optional'
         $Compatibility | Should -Match 'release-gating gaps'
         $Compatibility | Should -Match 'process-isolation requirement'
+        $Issue174 = $Compatibility -split '\r?\n\r?\n' | Where-Object { $_ -match '^Issue #174\b' }
+        $Issue174 | Should -Match 'incompatible versions of `Microsoft\.OData\.Core`'
+        $Issue174 | Should -Not -Match 'major versions'
+        $Issue174 | Should -Match 'Both import orders are tested'
+        $Issue174 | Should -Match 'separate PowerShell processes remain the documented safe boundary'
         $Compatibility | Should -Match 'Issue #34'
         $Compatibility | Should -Match 'PR #215'
         $Compatibility | Should -Match 'Issue #242'

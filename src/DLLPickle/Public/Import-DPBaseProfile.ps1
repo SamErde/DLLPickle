@@ -1,44 +1,55 @@
 function Import-DPBaseProfile {
     <#
     .SYNOPSIS
-    Imports DLLPickle libraries and the validated base Microsoft service modules.
+    Preloads DLLPickle dependencies before importing an ordered set of service modules.
 
     .DESCRIPTION
-    Imports DLLPickle's dependency libraries, then imports the base profile modules
-    in a validated import order for mixed Microsoft service module sessions.
-
-    The default base profile order is ExchangeOnlineManagement, MicrosoftTeams,
-    Microsoft.Graph.Authentication, and Az.Accounts.
+    Runs Import-DPLibrary first. A setup exception terminates unchanged without a summary.
+    A failed, empty or malformed result set emits a failed DependencyPreload summary
+    and terminates before any service import. If a module fails, that row is emitted
+    and subsequent imports stop. This command does not authenticate to any service.
 
     .PARAMETER ModuleName
-    The modules to import after DLLPickle preloads its dependency libraries.
-    Defaults to the validated base profile.
+    Modules to import in the supplied order. Defaults to ExchangeOnlineManagement,
+    MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts.
 
     .PARAMETER Force
-    Re-import modules even if they are already loaded.
+    Re-import modules even if already loaded.
 
     .PARAMETER ShowLoaderExceptions
     Display detailed loader exception information from Import-DPLibrary.
 
     .PARAMETER SuppressLogo
-    Suppress the DLLPickle logo during Import-DPLibrary.
+    Suppress the DLLPickle logo.
 
     .EXAMPLE
-    Import-DPBaseProfile
+    Import-DPBaseProfile -SuppressLogo
 
-    Imports DLLPickle libraries, then imports ExchangeOnlineManagement,
-    MicrosoftTeams, Microsoft.Graph.Authentication, and Az.Accounts.
+    Prepare the default profile in a fresh session.
 
     .EXAMPLE
-    Import-DPBaseProfile -Force -SuppressLogo
+    try {
+        Import-DPBaseProfile -ModuleName 'ExchangeOnlineManagement', 'Az.Accounts'
+    } catch {
+        if ($_.FullyQualifiedErrorId -like 'DPBaseProfilePreloadFailed,*') {
+            $_.TargetObject.PreloadResults
+        }
+        throw
+    }
 
-    Re-imports the validated base profile order without displaying the logo.
+    Inspect individual results even if an assignment was interrupted.
 
     .OUTPUTS
-    System.Management.Automation.PSCustomObject
+    DLLPickle.ImportDPBaseProfileResult
 
-    Returns one result for the DLLPickle preload step and one result for each
-    imported module.
+    One DependencyPreload summary including PreloadResults, then one row per attempted
+    module. The DPBaseProfilePreloadFailed error targets the failed summary.
+    DPBaseProfileModuleImportFailed targets the module name and carries the failed
+    row in $_.Exception.Data['DLLPickle.FailedResult'].
+
+    .NOTES
+    Breaking change for the next major version. Use Import-DPLibrary directly to
+    decide how to handle partial results. Retry failures in a new PowerShell process.
     #>
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
@@ -72,17 +83,26 @@ function Import-DPBaseProfile {
         }
 
         $PreloadResult = @(Import-DPLibrary @PreloadParameters)
-        $FailedPreloadResult = @($PreloadResult | Where-Object Status -EQ 'Failed')
-        $PreloadError = if ($FailedPreloadResult.Count -eq 0) {
+        $FailedPreloadResult = @(
+            $PreloadResult | Where-Object {
+                $_.Status -isnot [string] -or $_.Status -notin 'Imported', 'Already Loaded', 'Runtime Provided'
+            }
+        )
+        $PreloadFailed = $PreloadResult.Count -eq 0 -or $FailedPreloadResult.Count -gt 0
+        $PreloadError = if ($PreloadResult.Count -eq 0) {
+            'Dependency preload returned no results.'
+        } elseif ($FailedPreloadResult.Count -eq 0) {
             $null
         } else {
             @(
                 foreach ($FailedResult in $FailedPreloadResult) {
-                    if ($FailedResult.DLLName -and $FailedResult.Error) {
+                    if ($FailedResult.Status -isnot [string] -or $FailedResult.Status -ne 'Failed') {
+                        'Dependency preload returned an invalid result.'
+                    } elseif ($FailedResult.DLLName -and $FailedResult.Error) {
                         '{0}: {1}' -f $FailedResult.DLLName, $FailedResult.Error
                     } elseif ($FailedResult.DLLName) {
                         '{0} failed to import.' -f $FailedResult.DLLName
-                    } elseif ($FailedResult.Error) {
+                    } elseif (-not [string]::IsNullOrWhiteSpace([string]$FailedResult.Error)) {
                         $FailedResult.Error
                     } else {
                         'An unknown DLL preload failure occurred.'
@@ -90,14 +110,28 @@ function Import-DPBaseProfile {
                 }
             ) -join [System.Environment]::NewLine
         }
-        [PSCustomObject]@{
-            PSTypeName = 'DLLPickle.ImportDPBaseProfileResult'
-            Name       = 'DLLPickle'
-            Version    = $null
-            Kind       = 'DependencyPreload'
-            Status     = if ($FailedPreloadResult.Count -eq 0) { 'Imported' } else { 'Failed' }
-            Error      = $PreloadError
+        $Summary = [PSCustomObject]@{
+            PSTypeName     = 'DLLPickle.ImportDPBaseProfileResult'
+            Name           = 'DLLPickle'
+            Version        = $null
+            Kind           = 'DependencyPreload'
+            Status         = if ($PreloadFailed) { 'Failed' } else { 'Imported' }
+            Error          = $PreloadError
+            PreloadResults = $PreloadResult
         }
+        if ($PreloadFailed) {
+            # Downstream pipeline commands can modify the object before control returns.
+            $Summary.PSObject.Copy()
+            $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
+                [InvalidOperationException]::new($PreloadError),
+                'DPBaseProfilePreloadFailed',
+                [System.Management.Automation.ErrorCategory]::InvalidResult,
+                $Summary
+            )
+            $PSCmdlet.ThrowTerminatingError($ErrorRecord)
+        }
+
+        $Summary
 
         foreach ($Module in $ModuleName) {
             try {
@@ -119,7 +153,7 @@ function Import-DPBaseProfile {
                     Error      = $null
                 }
             } catch {
-                [PSCustomObject]@{
+                $FailedModule = [PSCustomObject]@{
                     PSTypeName = 'DLLPickle.ImportDPBaseProfileResult'
                     Name       = $Module
                     Version    = $null
@@ -128,6 +162,8 @@ function Import-DPBaseProfile {
                     Error      = $_.Exception.Message
                 }
 
+                $FailedModule
+                $_.Exception.Data['DLLPickle.FailedResult'] = $FailedModule
                 $ErrorRecord = [System.Management.Automation.ErrorRecord]::new(
                     $_.Exception,
                     'DPBaseProfileModuleImportFailed',

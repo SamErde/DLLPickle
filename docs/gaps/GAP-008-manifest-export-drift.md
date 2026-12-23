@@ -1,28 +1,33 @@
 ---
 id: GAP-008
 title: Guard manifest export drift
-status: open
+status: resolved
 severity: low
 area: module-manifest
 owner: maintainer
 created: 2026-06-23
-updated: 2026-06-23
-related_issues: []
-related_prs: []
+updated: 2026-12-22
+related_issues:
+  - "393"
+related_prs:
+  - https://github.com/SamErde/DLLPickle/pull/394
 related_docs:
   - docs/Architecture.md
   - src/DLLPickle/DLLPickle.psd1
   - src/DLLPickle/Public
-related_tests: []
-resolution_pr:
-resolved_on:
+related_tests:
+  - tests/Unit/PublicExports.Tests.ps1
+  - tests/Unit/ExportedFunctions.Tests.ps1
+  - tests/Unit/GapRegister.Tests.ps1
+resolution_pr: https://github.com/SamErde/DLLPickle/pull/394
+resolved_on: 2026-12-22
 ---
 
 # GAP-008 — Guard manifest export drift
 
 ## Status
 
-**Current status:** Open.
+**Current status:** Resolved.
 
 ## Problem
 
@@ -43,11 +48,11 @@ The repository has a test that keeps `FunctionsToExport` aligned with the intend
 
 ## Acceptance criteria
 
-- [ ] Decide whether `FunctionsToExport` should exactly match `src/DLLPickle/Public/*.ps1` function names.
-- [ ] Add a Pester test that compares the manifest export list to the intended public function list, or document any explicit exceptions.
-- [ ] Update docs if public export behavior is part of the supported contract.
-- [ ] Ensure the test runs in the regular unit/analyzer path.
-- [ ] Update `docs/gaps/README.md` and this file when resolved or superseded.
+- [x] Decide whether `FunctionsToExport` should exactly match `src/DLLPickle/Public/*.ps1` function names.
+- [x] Add a Pester test that compares the manifest export list to the intended public function list, or document any explicit exceptions.
+- [x] Update docs if public export behavior is part of the supported contract.
+- [x] Ensure the test runs in the regular unit/analyzer path.
+- [x] Update `docs/gaps/README.md` and this file when resolved or superseded.
 
 ## Implementation notes for Codex
 
@@ -59,4 +64,4 @@ The repository has a test that keeps `FunctionsToExport` aligned with the intend
 
 ## Resolution notes
 
-Pending.
+In [PR #394](https://github.com/SamErde/DLLPickle/pull/394), two fixed cases in `tests/Unit/PublicExports.Tests.ps1` guard the checkout contract documented in [Architecture §6](../Architecture.md#6-invariants-and-the-gate-that-enforces-each). The first checks each public script recursively for one matching top-level function and compares the names with `FunctionsToExport`. The second verifies the imported checkout path and its exported function names. Both run in the regular unit suite alongside the existing manifest-driven export and help checks. The guard covers the development checkout only.

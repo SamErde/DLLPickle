@@ -5,12 +5,14 @@ on:
   push:
     branches: [main]
     paths:
+      - 'global.json'
       - 'src/DLLPickle.Build/**'
       - 'src/DLLPickle.Build/packages.lock.json'
       - '.github/workflows/Validate-Packages.yml'
   pull_request:
     branches: [main]
     paths:
+      - 'global.json'
       - 'src/DLLPickle.Build/**'
       - 'src/DLLPickle.Build/packages.lock.json'
       - '.github/workflows/Validate-Packages.yml'
@@ -36,7 +38,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '10.0.302'
+          global-json-file: global.json
           cache: true
           cache-dependency-path: 'src/DLLPickle.Build/packages.lock.json'
 

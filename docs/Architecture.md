@@ -14,7 +14,7 @@ This blueprint describes **unreleased main**. [Gallery 2.4.0](https://www.powers
 | Tier | Functions | Runtime requirement | What it does |
 | --- | --- | --- | --- |
 | **Preloader (automated fix)** | `Import-DPLibrary`, `Import-DPBaseProfile` | The exact declared profiles in the [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / `net8.0`, 7.5 / `net9.0`, and 7.6 / `net10.0`. Depends on `AssemblyLoadContext`; lifecycle and any hosted-service holdover are explicit matrix data. | Selects the isolated bundle using both the PowerShell minor and CLR major, then attempts to preload eligible assemblies into the default ALC (§3). |
-| **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, `Get-ModulesWithDependency`, `Get-ModulesWithVersionSortedIdentityClient`, `Test-DPLibraryConflict` (plus `Get-DPConfig`/`Set-DPConfig`) | PowerShell Core. See [Troubleshooting](Troubleshooting.md) for examples. | Inspect files, resource metadata or session state and manage configuration independently of preload. |
+| **Inspection / diagnostics (manual aid)** | `Find-DLLInPSModulePath`, `Get-ModuleImportCandidate`, `Get-ModulesWithDependency`, [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased), `Get-ModulesWithVersionSortedIdentityClient` (deprecated in the next release), `Test-DPLibraryConflict` (plus `Get-DPConfig`/`Set-DPConfig`) | PowerShell Core. See [Troubleshooting](Troubleshooting.md) for examples. | Inspect files, resource metadata or session state and manage configuration independently of preload. |
 
 ### 1.2 Platform-support contract (decisions 1 & 2)
 
@@ -59,6 +59,19 @@ They even run **different `Azure.Core` versions side-by-side** (Az `1.50`, Graph
 > **Windows PowerShell 5.1 caveat — no ALC.** Everything above depends on `AssemblyLoadContext`, which exists only on .NET (Core) 5+. **Windows PowerShell 5.1 runs on .NET Framework 4.8, which has no ALC**, so modules **cannot** self-isolate there — every dependency lands in one shared load context. This is *why* the preloader does not support 5.1 (§1.2): the "modules manage the Azure SDK themselves" premise does not hold. If net48 / WinPS 5.1 support is ever re-added, the Azure SDK stack (`Azure.Core`, `Azure.Identity`, `Azure.Identity.Broker`, `System.ClientModel`) would need to be **preloaded again — conditionally, per-TFM (net48 only)** — exactly as #183 originally did before the 2.0 refactor over-generalized it. In other words: the `block` verdicts in §3 are correct **because** the runtime is ALC-capable; they are not universal. See §10 for the full re-introduction checklist.
 
 ## 3. The preload decision model
+
+On unreleased `main`, `Import-DPLibrary` snapshots the default load context before inspection.
+A compatible assembly there at entry is `Already Loaded`. A new one observed there during
+preload is `Imported`, including indirect loads. A private copy cannot satisfy that check.
+`Runtime Provided` records an eligible trusted platform file without an observed load.
+The runtime selection retains its major-version rule. Explicit loads must finish without
+error and produce a compatible default-context assembly. Type load errors allow five total
+attempts per selected file, even if a failed attempt registered an assembly.
+
+For the next major version, `Import-DPBaseProfile` requires a nonempty set of successful
+rows before service imports. A setup exception propagates unchanged. Failed or unusable
+results produce a failed summary followed by a terminating error. See the
+[profile migration guidance](DLLPickle/Import-DPBaseProfile.md#description).
 
 Every tracked assembly is classified into exactly one of:
 
@@ -116,6 +129,7 @@ Every tracked assembly is classified into exactly one of:
 
 ## 6. Invariants (and the gate that enforces each)
 
+- **Public commands agree across the checkout.** Each `*.ps1` under `src/DLLPickle/Public/`, including subdirectories, defines one top-level function named after the file. Nested helpers are ignored. The script basenames, explicit `FunctionsToExport` entries and functions exported by the imported checkout must match exactly, including case, in any order. Names must be unique under case-insensitive lookup. See `tests/Unit/PublicExports.Tests.ps1`.
 - **Each TFM must contain the preload assemblies and required universal assets.** Exclude blocked assemblies unless policy requires them for the universal artifact. `tests/Integration/DependencyPolicyRealization.Tests.ps1` checks the current profile's top-level DLLs, including the universal exception and unexpected assemblies.
 - **No preloaded assembly is loaded into two ALCs at once** in the four-module scenario. Maintainers must inspect the real-module snapshots in both import orders. The profile gate checks for drift from accepted evidence. The synthetic #34 integration test checks one default-context copy each of `Microsoft.Identity.Client` and `Microsoft.IdentityModel.Abstractions`.
 - **Apply blocks within their platform scope.** `Import-DPLibrary` filters host-provided names from `SupportedRuntimeProfiles.json` before loading. The universal artifact includes `System.Security.Cryptography.ProtectedData.dll` in all three TFMs. It is eligible on Linux and macOS and filtered on Windows. `System.Diagnostics.DiagnosticSource.dll` stays out of all three. See §3 and the exact-runtime integration tests.
@@ -245,7 +259,7 @@ Detailed status for open and in-progress maintenance traps is tracked in the [ga
 | [GAP-005](gaps/GAP-005-odata-conflict-expectation-management.md) | resolved | OData/#174 expectation management is explicit in known-conflict data, docs, and policy tests; changes require runtime re-adjudication. |
 | [GAP-006](gaps/GAP-006-release-dispatch-process-trap.md) | resolved | The manual release dispatch runbook (§8.3) documents dispatch and partial-failure recovery; guarded by `tests/Unit/WorkflowGuardrails.Tests.ps1`. |
 | [GAP-007](gaps/GAP-007-required-status-check-ruleset-audit.md) | open | Required status-check ruleset configuration lives partly outside the repository and needs an auditable repo-local snapshot or procedure. |
-| [GAP-008](gaps/GAP-008-manifest-export-drift.md) | open | Manifest `FunctionsToExport` should be guarded against drift from intended public functions. |
+| [GAP-008](gaps/GAP-008-manifest-export-drift.md) | resolved | `tests/Unit/PublicExports.Tests.ps1` checks the public command invariant in §6. |
 | [GAP-010](gaps/GAP-010-unresolved-review-thread-maintenance.md) | resolved | Review-thread maintenance workflow is documented in §9.1; kept separate from GAP-007 (configuration audit) by design. |
 | [GAP-011](gaps/GAP-011-docs-implementation-drift.md) | resolved | Gap register status/index/resolution drift is guarded by `tests/Unit/GapRegister.Tests.ps1`; related-docs updates remain review-only. |
 
@@ -261,6 +275,6 @@ Historical/resolved notes remain below when they explain the current architectur
   - Import a specific version of MSAL (`Microsoft.Identity.Client`) on demand, rather than only the bundled pin.
   - Verify a package's hash/signature against the original source (e.g. NuGet) metadata before preload — a supply-chain integrity check extending the dependency-update work in §8.
   - Option to preload additional common (non-identity) assemblies beyond the default identity stack.
-  - Option to inspect and preload only the newest version of relevant assemblies already present among the modules installed on the current system. The inspection side already exists (`Get-ModuleImportCandidate`, `Get-ModulesWithVersionSortedIdentityClient`, `Find-DLLInPSModulePath`); this would add the preload-from-installed mode.
+  - Option to inspect and preload only the newest version of relevant assemblies already present among the modules installed on the current system. The inspection side already exists (`Get-ModuleImportCandidate`, `Get-DPModuleDll` on unreleased main, `Find-DLLInPSModulePath`); this would add the preload-from-installed mode.
   - A function to import a specific named set of assemblies — a targeted alternative to the full `Import-DPLibrary` set or `Import-DPBaseProfile`.
   - A function to clean up older installed DLLPickle module versions.
