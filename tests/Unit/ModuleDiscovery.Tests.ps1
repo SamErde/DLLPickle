@@ -782,6 +782,15 @@ Describe 'Module discovery' {
             $Rows.ModuleName | Should -Contain DPLimited
             $Problems[-1].ToString() | Should -Match 'compare'
             { $One, $Two | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*compare*'
+
+            # An unverified search root must never be used as an installation.
+            $env:PSModulePath = $Two.ModuleBase
+            $Records = @($One, $AlphaModule | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+            $Records.Count | Should -Be 2
+            $Records[0].CategoryInfo.Category | Should -Be 'ReadError'
+            $Records[0].TargetObject | Should -BeExactly $One.ModuleBase
+            $Records[1].ModuleName | Should -BeExactly DPAlpha
+            { $One | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*verify*'
         } finally {
             [IO.File]::SetUnixFileMode($Parent, $Mode)
         }
@@ -1214,5 +1223,90 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
         $env:PSModulePath = $TestDrive
         { $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
             Should -Throw '*No usable installation*'
+    }
+
+    It 'rejects a loose script at a shared search root without scanning its siblings' {
+        $Shared = [IO.Directory]::CreateDirectory("$TestDrive/Shared").FullName
+        $Sibling = Initialize-TestInstallation $Shared DPSibling
+        Copy-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll" -Destination $Sibling
+        Set-Content -LiteralPath "$Shared/DPLoose.psm1" -Value "throw 'Must not import'"
+        $Loose = Get-Module -ListAvailable -Name "$Shared/DPLoose.psm1"
+        $Loose.ModuleBase | Should -BeExactly $Shared
+        $Peer = Get-Module -ListAvailable -Name "$Sibling/DPSibling.psd1"
+        $env:PSModulePath = $First, (Join-Path $Shared '.') -join [IO.Path]::PathSeparator
+        $Unexpected = @($Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue)
+        $Unexpected.FullName | Should -BeNullOrEmpty
+        $Records = @($Loose, $Peer | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+        $Records.Count | Should -Be 2
+        $Records[0].TargetObject | Should -Be $Loose
+        $Records[1].ModuleName | Should -BeExactly DPSibling
+        { $Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+            Should -Throw '*No usable installation*'
+
+        $OtherCase = Join-Path $TestDrive shared
+        $env:PSModulePath = $OtherCase
+        if ([IO.Directory]::Exists($OtherCase)) {
+            { $Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*No usable installation*'
+        } else {
+            $null = [IO.Directory]::CreateDirectory($OtherCase)
+            $Row = $Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+            $Row.ModuleBase | Should -BeExactly $Shared
+        }
+
+        # A directly selected script outside the search roots can own its own folder.
+        $Individual = [IO.Directory]::CreateDirectory("$TestDrive/Individual").FullName
+        Copy-Item -LiteralPath "$Shared/DPLoose.psm1", "$Alpha/Microsoft.Identity.Client.dll" -Destination $Individual
+        $Single = Get-Module -ListAvailable -Name "$Individual/DPLoose.psm1"
+        $Row = $Single | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+        $Row.ModuleBase | Should -BeExactly $Individual
+    }
+
+    It 'allows a case alias of a linked search root but rejects a separate root' {
+        $Source = Initialize-TestInstallation "$TestDrive/aliasTarget" '1.2' '1.2'
+        Copy-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll" -Destination $Source
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $Link = New-Item -Path "$TestDrive/LinkedSearch" -ItemType $LinkType -Target (Split-Path $Source)
+        $Base = Join-Path $Link.FullName '1.2'
+        $Selected = Get-Module -ListAvailable -Name "$Base/1.2.psd1"
+        $Selected.ModuleBase | Should -BeExactly $Base
+        $env:PSModulePath = Join-Path $TestDrive linkedsearch
+        if ([IO.Directory]::Exists($env:PSModulePath)) {
+            $Row = $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+            $Row.FullName | Should -BeExactly (Join-Path $Base Microsoft.Identity.Client.dll)
+        } else {
+            { $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*No usable installation*'
+            $null = [IO.Directory]::CreateDirectory($env:PSModulePath)
+            { $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*No usable installation*'
+        }
+    }
+
+    It 'rejects the physical base of a configured directory link while retaining a selected peer' {
+        $Shared = [IO.Directory]::CreateDirectory("$TestDrive/Physical").FullName
+        $Sibling = Initialize-TestInstallation $Shared DPNeighbor
+        Copy-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll" -Destination $Sibling
+        Set-Content -LiteralPath "$Shared/DPRootScript.psm1" -Value "throw 'Must not import'"
+        $Loose = Get-Module -ListAvailable -Name "$Shared/DPRootScript.psm1"
+        $Loose.ModuleBase | Should -BeExactly $Shared
+        $Peer = Get-Module -ListAvailable -Name "$Sibling/DPNeighbor.psd1"
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $Link = New-Item -Path "$TestDrive/Configured" -ItemType $LinkType -Target $Shared
+        $env:PSModulePath = $Link.FullName
+
+        $Records = @($Loose, $Peer | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Continue 2>&1)
+        $Records.Count | Should -Be 2
+        $Records[0].TargetObject | Should -Be $Loose
+        $Records[1].ModuleName | Should -BeExactly DPNeighbor
+        $Records[1].FullName | Should -BeExactly (Join-Path $Sibling Microsoft.Identity.Client.dll)
+        { $Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+            Should -Throw '*No usable installation*'
+
+        if (!$IsWindows) {
+            $env:PSModulePath = '//' + $Link.FullName
+            { $Loose | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+                Should -Throw '*No usable installation*'
+        }
     }
 }

@@ -1,7 +1,7 @@
 function Test-DPDllPathAlias {
     <#
     .SYNOPSIS
-    Distinguishes case aliases from separate entries for two case-insensitively equal DLL paths.
+    Distinguishes case aliases from separate entries for two case-insensitively equal file or directory paths.
     #>
     [CmdletBinding()]
     param(
@@ -9,17 +9,30 @@ function Test-DPDllPathAlias {
         [string]$Left,
 
         [Parameter(Mandatory)]
-        [string]$Right
+        [string]$Right,
+
+        [switch]$Directory
     )
 
     if ($Left.Equals($Right, [StringComparison]::Ordinal)) { return $true }
-    # File names come from enumeration, but parent spelling may come from the caller.
-    if (![string]::Equals([IO.Path]::GetFileName($Left), [IO.Path]::GetFileName($Right), [StringComparison]::Ordinal)) {
-        return $false
+    if ($Directory) {
+        # A differently cased search root may not exist on a case-sensitive volume.
+        try {
+            if (![IO.File]::GetAttributes($Right).HasFlag([IO.FileAttributes]::Directory)) { return $false }
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            return $false
+        }
+        $A = [IO.DirectoryInfo]::new($Left)
+        $B = [IO.DirectoryInfo]::new($Right)
+    } else {
+        # File names come from enumeration, but parent spelling may come from the caller.
+        if (![string]::Equals([IO.Path]::GetFileName($Left), [IO.Path]::GetFileName($Right), [StringComparison]::Ordinal)) {
+            return $false
+        }
+        $A = [IO.FileInfo]::new($Left).Directory
+        $B = [IO.FileInfo]::new($Right).Directory
     }
 
-    $A = [IO.FileInfo]::new($Left).Directory
-    $B = [IO.FileInfo]::new($Right).Directory
     # Visit ancestors first. Separate trees need no further checks below the split.
     $Components = [System.Collections.Generic.Stack[IO.DirectoryInfo]]::new()
     while ($A.Parent -and !$A.FullName.Equals($B.FullName, [StringComparison]::Ordinal)) {
@@ -42,7 +55,10 @@ function Test-DPDllPathAlias {
             if (!$Entry.Name.Equals($Component.Name, [StringComparison]::OrdinalIgnoreCase)) { continue }
             if (++$Count -gt 1) { return $false }
         }
-        if (!$Count) { return $false }
+        if (!$Count) {
+            if ($Directory) { throw [IO.IOException]::new("Cannot verify directory '$($Component.FullName)'.") }
+            return $false
+        }
     }
     return $true
 }

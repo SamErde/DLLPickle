@@ -24,7 +24,11 @@ function Get-DPModuleDll {
     Literal module names. Get-ModuleImportCandidate estimates the installation for each name.
 
     .PARAMETER InputObject
-    A file-backed PSModuleInfo. Pipe a module to inspect that exact installation without resolving its name again.
+    A file-backed PSModuleInfo. Pipe only an installation with its own directory.
+    The command inspects that exact installation without resolving the module name again.
+    It rejects a configured PSModulePath search root as the installation directory,
+    including normalized paths and case aliases. It reads local search root metadata
+    to reject direct link targets too. It does not trace link chains or alternate mounts.
 
     .PARAMETER FileName
     Literal DLL filename including the extension. Matching ignores case. Paths and patterns are invalid.
@@ -65,6 +69,33 @@ function Get-DPModuleDll {
     begin {
         # Public parameters are bound. Keep internal defaults from overriding error handling.
         $PSDefaultParameterValues = @{ Disabled = $true }
+        $IsSearchRoot = {
+            param([IO.DirectoryInfo]$Directory, [switch]$IncludeLinkTargets)
+            $Location = [IO.Path]::TrimEndingDirectorySeparator($Directory.FullName)
+            foreach ($Root in $env:PSModulePath -split [IO.Path]::PathSeparator) {
+                if (![IO.Path]::IsPathFullyQualified($Root)) { continue }
+                $RootPath = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Root))
+                if ($Location.Equals($RootPath, [StringComparison]::OrdinalIgnoreCase) -and
+                    (Test-DPDllPathAlias -Left $Location -Right $RootPath -Directory)) {
+                    return $true
+                }
+
+                # Inspect only the configured entry, without following chains or probing UNC paths.
+                if (!$IncludeLinkTargets) { continue }
+                if ($IsWindows -and ($RootPath[1] -ne ':' -or
+                        [IO.DriveInfo]::new($RootPath).DriveType -eq [IO.DriveType]::Network)) { continue }
+                $Entry = [IO.DirectoryInfo]::new($RootPath)
+                $Target = $Entry.LinkTarget
+                if (!$Target -or !$Entry.Parent) { continue }
+                $TargetPath = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Target, $Entry.Parent.FullName))
+                if ($IsWindows -and $TargetPath[1] -ne ':') { continue }
+                if ($Location.Equals($TargetPath, [StringComparison]::OrdinalIgnoreCase) -and
+                    (Test-DPDllPathAlias -Left $Location -Right $TargetPath -Directory)) {
+                    return $true
+                }
+            }
+            return $false
+        }
         $CandidateOptions = @{}
         if ($PSBoundParameters.ContainsKey('ErrorAction')) {
             $CandidateOptions.ErrorAction = $PSBoundParameters.ErrorAction
@@ -90,29 +121,21 @@ function Get-DPModuleDll {
             $Base = if ($ModuleBase -and [IO.Path]::IsPathFullyQualified($ModuleBase)) { [IO.DirectoryInfo]::new($ModuleBase) }
             $Version = $null
             $LinkedVersionParent = $Base -and $Base.Parent -and [version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget
-            if ($LinkedVersionParent -and $Base.Name.Equals($Name, [StringComparison]::Ordinal)) {
+            try {
+                # A loose script in a shared search root does not own its siblings.
+                $SharedBase = $Base -and (& $IsSearchRoot $Base -IncludeLinkTargets)
                 # A module named 1.2 can sit directly below a linked search root.
-                $NormalizeRoot = {
-                    param([string]$Directory)
-                    $Full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Directory))
-                    if ($IsWindows -and $Full[1] -eq ':') {
-                        $Full = $Full.Substring(0, 1).ToUpperInvariant() + $Full.Substring(1)
-                    }
-                    $Full
+                if ($LinkedVersionParent -and $Base.Name.Equals($Name, [StringComparison]::Ordinal)) {
+                    $LinkedVersionParent = !(& $IsSearchRoot $Base.Parent)
                 }
-                $ParentPath = & $NormalizeRoot $Base.Parent.FullName
-                foreach ($Root in $env:PSModulePath -split [IO.Path]::PathSeparator) {
-                    if (![IO.Path]::IsPathFullyQualified($Root)) { continue }
-                    if ($ParentPath.Equals((& $NormalizeRoot $Root), [StringComparison]::Ordinal)) {
-                        $LinkedVersionParent = $false
-                        break
-                    }
-                }
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                Write-Error "Cannot verify the installation root for '$Name' at '$ModuleBase': $_" -Category ReadError -TargetObject $ModuleBase
+                continue
             }
             if (![string]::Equals($Module.ModuleBase, $ModuleBase, [StringComparison]::Ordinal) -or
                 ![string]::Equals($Module.Path, $Path, [StringComparison]::Ordinal) -or
                 !$Base.Exists -or !$Base.Parent -or $Base.LinkTarget -or
-                $LinkedVersionParent -or
+                $SharedBase -or $LinkedVersionParent -or
                 !$Path -or ![IO.Path]::IsPathFullyQualified($Path) -or ![IO.File]::Exists($Path)) {
                 Write-Error "No usable installation of '$Name' at '$ModuleBase'." -Category ObjectNotFound -TargetObject $Module
                 continue

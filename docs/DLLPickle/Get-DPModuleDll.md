@@ -72,8 +72,16 @@ estimates the highest version in the first eligible search root for each name.
 
 ### -InputObject
 
-A file-backed module supplied directly or by value from the pipeline. The
-command inspects its installation without looking up the name again.
+A file-backed module supplied directly or by value from the pipeline. Pipe
+only an installation with its own directory. The command inspects that
+directory without looking up the module name again.
+
+The command rejects a configured `PSModulePath` search root as the installation
+directory, including normalized paths and case aliases. Otherwise a loose
+script could claim DLLs from sibling modules. The command reads local search
+root metadata to reject the direct target of a symbolic link or junction.
+It skips this metadata check for UNC roots and mapped network drives on
+Windows. It does not trace link chains or identify alternate mounts.
 
 ### -FileName
 
