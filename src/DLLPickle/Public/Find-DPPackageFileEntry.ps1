@@ -18,7 +18,7 @@ function Find-DPPackageFileEntry {
     .OUTPUTS
     DLLPickle.PackageFileEntry
     ModuleName, ModuleVersion (System.Version), FileName, RelativePath, InstalledLocation and
-    Package (the original PSResourceInfo).
+    Package (the original PSResourceInfo). InstalledLocation can be a shared Modules root.
 
     .EXAMPLE
     Find-DPPackageFileEntry -FileName Microsoft.Identity.Client.dll
@@ -46,7 +46,7 @@ function Find-DPPackageFileEntry {
     }
 
     end {
-        $Packages = @(Get-InstalledPSResource -ErrorAction Stop)
+        $Packages = Get-DPPackageInventory
         $Seen = [Collections.Generic.HashSet[object]]::new()
         $Rows = [Collections.Generic.List[object]]::new()
         $Missing = 0

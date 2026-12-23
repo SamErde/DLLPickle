@@ -27,9 +27,10 @@ spelling. Repeated requests and identical entries produce no extra rows.
 Different installations and different recorded paths remain separate.
 
 A listing can outlive a file. The command reads no listed files and cannot
-establish a runtime dependency. No matches produce no rows. Missing or empty
-module lists produce one warning per invocation. Use `-Verbose` to identify
-the affected modules. A nonempty list can also be incomplete.
+establish a runtime dependency. Empty inventories and searches without
+matches produce no rows. Missing or empty module lists produce one warning
+per invocation. Use `-Verbose` to identify the affected modules. A nonempty
+list can also be incomplete.
 If inventory retrieval fails, the command stops before returning any rows.
 
 ## EXAMPLES
@@ -56,18 +57,41 @@ in list order. The first sorted row here can differ from that path.
 
 ### Check one installation
 
+PSResourceGet can record a shared `Modules` root or the package directory.
+A search of the shared root can find the same filename in another version.
+For a standard versioned installation, match the name, numeric version and
+location to a `PSModuleInfo` before searching its directory.
+
 ```powershell
 $entry = Find-DPPackageFileEntry -FileName Microsoft.Identity.Client.dll |
     Select-Object -First 1
-if ($entry -and $entry.InstalledLocation) {
-    Find-DLLInPSModulePath -Path $entry.InstalledLocation -FileName Microsoft.Identity.Client.dll
+if ($entry -and [IO.Path]::IsPathFullyQualified($entry.InstalledLocation)) {
+    $root = [IO.Path]::TrimEndingDirectorySeparator($entry.InstalledLocation)
+    $recorded = [IO.DirectoryInfo]::new($root)
+    $name = [WildcardPattern]::Escape($entry.ModuleName)
+    $modules = Get-Module -ListAvailable -Name $name | Where-Object {
+        $_.Name -eq $entry.ModuleName -and $_.Version -eq $entry.ModuleVersion
+    }
+    foreach ($module in $modules) {
+        $base = [IO.DirectoryInfo]::new($module.ModuleBase)
+        if (![string]::Equals($base.Name, $entry.ModuleVersion.ToString(), [StringComparison]::Ordinal) -or
+            ![string]::Equals($base.Parent.Name, $entry.ModuleName, [StringComparison]::Ordinal)) { continue }
+        $location = if ($recorded.Name -eq 'Modules') { $base.Parent.Parent } else { $base }
+        if ([string]::Equals($location.FullName, $recorded.FullName, [StringComparison]::Ordinal)) {
+            $pattern = [WildcardPattern]::Escape($entry.FileName)
+            Find-DLLInPSModulePath -Path $base.FullName -FileName $pattern
+            # Alternative for this literal DLL name, inside the same location check
+            # $module | Get-DPModuleDll -FileName $entry.FileName
+        }
+    }
 }
 ```
 
-Compare each full path with the recorded location and relative path. For a
-selected module installation you can also pipe a `PSModuleInfo` whose
-`ModuleBase` matches that location to [Get-DPModuleDll](Get-DPModuleDll.md).
-A name-based import candidate can point elsewhere.
+Compare each result with the recorded relative path. The finder accepts
+wildcard patterns. The [Get-DPModuleDll](Get-DPModuleDll.md) alternative
+requires a literal DLL name without wildcard characters. If no directory
+matches exactly, verify the installation manually. A name-based import
+candidate can point elsewhere.
 
 ## PARAMETERS
 

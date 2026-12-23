@@ -168,12 +168,13 @@ On unreleased main, use
 [Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md)
 with `-FileName Microsoft.Identity.Client.dll -Verbose` to see recorded
 paths and identify missing lists. A retrieval error stops the search.
-An empty result cannot rule out a file on disk. Search the actual module
-directory with `Find-DLLInPSModulePath -Path $moduleBase -FileName Microsoft.Identity.Client.dll`
+An empty result cannot rule out a file on disk. A shared `Modules` root
+can contain other versions. [Verify the version directory](DLLPickle/Find-DPPackageFileEntry.md#check-one-installation)
+and search it with `Find-DLLInPSModulePath -Path $moduleBase -FileName Microsoft.Identity.Client.dll`
 using its actual path for `$moduleBase`. Alternatively, pipe a matching
 `PSModuleInfo` to `Get-DPModuleDll -FileName Microsoft.Identity.Client.dll`. An import candidate may be elsewhere.
 The deprecated `Get-ModulesWithDependency` checks only the first listed
-match and leaves its version null if the file is missing.
+match. A missing file or missing numeric file version produces an error and a null version.
 
 **In the affected session**, outside the #343 retry, see what's already loaded. Substitute your module names as needed.
 

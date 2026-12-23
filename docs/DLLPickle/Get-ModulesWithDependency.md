@@ -24,13 +24,21 @@ Get-ModulesWithDependency [-FileName] <string> [<CommonParameters>]
 For each request, PSResourceGet supplies the installed module records.
 The first exact matching filename in each file list wins, even if a later
 entry exists on disk. A missing list silently omits that module. A failed
-query stops before returning results from that query.
+query stops before returning results from that query. An empty inventory
+returns no rows.
 
-Keep installations stable while checking files. The command reads a literal
-path below the installation and skips links beneath it. Unix requires
+Keep installations stable while checking files. If the recorded location
+ends in a directory named `Modules`, the command checks only its
+`<Name>/<Version>` subdirectory using the numeric module version. It
+treats other locations as direct package directories. A standard
+`Modules/<Name>/<Version>` directory must agree with the recorded module
+name and numeric version. The command never retries at the shared root. Checks reject links below the recorded location, including
+in the derived directories. Unix accepts literal colons outside drive and
+provider prefixes. Windows rejects colons in entries. Unix requires
 `/usr/bin/test` or `/bin/test` to verify regular files. A missing, unsafe or
-unreadable entry produces a nonterminating error and a null
-`DependencyVersion`. Use `-ErrorAction Stop` to stop instead.
+unreadable entry or a file without a numeric file version produces a
+nonterminating error and a null `DependencyVersion`. Use `-ErrorAction Stop`
+to stop instead.
 
 These corrections apply to development builds. Gallery 2.4.0 can match
 partial names or miss the first entry. Older downloadable XML help describes

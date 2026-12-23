@@ -120,8 +120,9 @@ On unreleased main, run
 [Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md)
 with `-FileName Microsoft.Identity.Client.dll` to list every recorded path.
 A package can list multiple copies or omit its file list entirely.
-For a selected MSAL entry in `$entry`, check the installation with
-`Find-DLLInPSModulePath -Path $entry.InstalledLocation -FileName Microsoft.Identity.Client.dll`.
+The recorded location can be a shared root.
+[Verify the version directory](DLLPickle/Find-DPPackageFileEntry.md#check-one-installation)
+before searching with `Find-DLLInPSModulePath -Path` and `-FileName`.
 The deprecated `Get-ModulesWithDependency` summarizes the first match per resource.
 
 ## Documentation

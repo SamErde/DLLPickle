@@ -36,6 +36,11 @@ BeforeAll {
             param()
             $script:Queries++
             $script:Records
+            if ($script:QueryErrorId) {
+                throw [Management.Automation.ErrorRecord]::new(
+                    [InvalidOperationException]::new('No packages'),
+                    $script:QueryErrorId, 'ObjectNotFound', $null)
+            }
             if ($script:FailQuery) { Write-Error 'inventory failed' }
         }
         if (Get-Module DLLPickle -ListAvailable) { throw 'Installed DLLPickle visible' }
@@ -103,7 +108,7 @@ BeforeAll {
         $Base = Join-Path $Root 'module'
         $null = [IO.Directory]::CreateDirectory($Base)
         [IO.File]::Copy($Library, (Join-Path $Base Client.dll))
-        $Invalid = @('../Client.dll', '..\Client.dll', $Path, 'C:Client/Client.dll', "FileSystem::$Path")
+        $Invalid = @('../Client.dll', '..\Client.dll', $Path, 'C:Client/Client.dll', 'Temp:/Client.dll', 'FileSystem::local/Client.dll', "FileSystem::$Path")
         $Evidence.Unsafe = foreach ($Relative in $Invalid) {
             $script:Records = Get-FixtureRecord "$Relative|Client.dll" -Location $Base
             $Result = @(Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors)
@@ -226,6 +231,106 @@ BeforeAll {
                 $null -eq $Row.DependencyVersion -and $Errors[-1].TargetObject -eq $Relative
             }
         }
+        $EmptyId = 'InstalledPackageNotFound,Microsoft.PowerShell.PSResourceGet.Cmdlets.GetInstalledPSResourceCommand'
+        $Evidence.EmptyQueries = foreach ($Command in 'Find-DPPackageFileEntry', 'Get-ModulesWithDependency') {
+            $script:QueryErrorId = $EmptyId
+            $script:Records = @()
+            try { @(& $Command Client.dll -ErrorAction Stop).Count } catch { $_.FullyQualifiedErrorId }
+            $script:Records = Get-FixtureRecord 'Client.dll'
+            $Leaks = 0
+            try {
+                & $Command Client.dll -ErrorAction Stop | ForEach-Object { $Leaks++ }
+            } catch {
+                $_.FullyQualifiedErrorId
+            }
+            $Leaks
+            $script:QueryErrorId = 'InstalledPackageNotFound,OtherCommand'
+            try { @(& $Command Client.dll -ErrorAction Stop).Count } catch { $_.FullyQualifiedErrorId }
+            $script:QueryErrorId = $null
+        }
+
+        $Shared = Join-Path $Root Modules
+        $Install = [IO.Path]::Combine($Shared, 'Modules', '1.2.3')
+        $null = [IO.Directory]::CreateDirectory($Install)
+        [IO.File]::Copy($Library, (Join-Path $Install Client.dll))
+        [IO.File]::Copy($Library, (Join-Path $Shared Client.dll))
+        $Evidence.Installations = foreach ($Location in "$Shared/", $Install) {
+            $script:Records = Get-FixtureRecord 'Client.dll' Modules '1.2.3' $Location
+            $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+            $Row.DependencyPath -ceq (Join-Path $Install Client.dll) -and $Row.DependencyVersion -eq $Version -and
+                !$Errors.Count -and (Find-DPPackageFileEntry Client.dll).InstalledLocation -ceq $Location
+        }
+        $script:Records = Get-FixtureRecord 'Client.dll' Modules '1.2.4' $Shared
+        $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+        $Missing = [IO.Path]::Combine($Shared, 'Modules', '1.2.4', 'Client.dll')
+        $Evidence.NoFallback = $null -eq $Row.DependencyVersion -and $Errors[-1].TargetObject -ceq $Missing
+        $Evidence.InvalidComponents = foreach ($Name in '.', '..', 'sub/name', 'sub\name', 'C:name', 'Sample') {
+            $Number = if ($Name -eq 'Sample') { $null } else { '1.2.3' }
+            $script:Records = Get-FixtureRecord 'Client.dll' $Name $Number $Shared
+            $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+            $null -eq $Row.DependencyVersion -and $Errors[-1].TargetObject -ceq 'Client.dll'
+        }
+        if (!$IsWindows) {
+            $null = [IO.Directory]::CreateSymbolicLink((Join-Path $Shared Alias), (Join-Path $Shared Modules))
+            $null = [IO.Directory]::CreateSymbolicLink((Join-Path $Shared 'Modules/1.2.5'), $Install)
+            $Evidence.LinkedComponents = foreach ($Name in 'Alias', 'Modules') {
+                $Number = if ($Name -eq 'Alias') { '1.2.3' } else { '1.2.5' }
+                $script:Records = Get-FixtureRecord 'Client.dll' $Name $Number $Shared
+                $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+                $null -eq $Row.DependencyVersion -and $Errors[-1].TargetObject -ceq [IO.Path]::Combine($Shared, $Name, $Number, 'Client.dll')
+            }
+        }
+
+        $Evidence.Colons = foreach ($Relative in 'Core/Build:Client.dll', 'Build:Core/Client.dll', 'Build:Client.dll') {
+            $Target = [IO.Path]::Combine($Root, $Relative)
+            if (!$IsWindows) {
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target))
+                [IO.File]::Copy($Library, $Target)
+            }
+            $script:Records = Get-FixtureRecord $Relative
+            $Leaf = [IO.Path]::GetFileName($Relative)
+            $Row = Get-ModulesWithDependency $Leaf -ErrorAction SilentlyContinue -ErrorVariable Errors
+            if ($IsWindows) {
+                $null -eq $Row.DependencyVersion -and $Errors[-1].TargetObject -ceq $Relative
+            } else {
+                !$Errors.Count -and $Row.DependencyVersion -eq $Version -and $Row.DependencyPath -ceq $Target
+            }
+        }
+
+        $NoVersion = [IO.Path]::Combine($Root, 'plain', 'Client.dll')
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($NoVersion))
+        [IO.File]::WriteAllText($NoVersion, 'No version resource')
+        $script:Records = Get-FixtureRecord 'plain/Client.dll|Client.dll'
+        $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+        $Evidence.Unversioned = $Row.DependencyPath -ceq $NoVersion -and $null -eq $Row.DependencyVersion -and
+            $Errors[-1].TargetObject -ceq $NoVersion
+        try { $null = Get-ModulesWithDependency Client.dll -ErrorAction Stop } catch {
+            $Evidence.UnversionedStop = $_.TargetObject -ceq $NoVersion
+        }
+
+        $Evidence.Contradictions = foreach ($Mismatch in 'Module', 'Version') {
+            $script:Records = if ($Mismatch -eq 'Module') {
+                Get-FixtureRecord 'Client.dll' Other '1.2.3' $Install
+            } else {
+                Get-FixtureRecord 'Client.dll' Modules '1.2.4' $Install
+            }
+            $ExpectedPath = Join-Path $Install Client.dll
+            $Row = Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue -ErrorVariable Errors
+            $Row.DependencyPath -ceq $ExpectedPath -and $null -eq $Row.DependencyVersion -and
+                $Errors[-1].TargetObject -ceq $ExpectedPath
+            try {
+                $null = Get-ModulesWithDependency Client.dll -ErrorAction Stop
+                $false
+            } catch {
+                $_.TargetObject -ceq $ExpectedPath
+            }
+        }
+        $Direct = Join-Path $Shared Simple
+        $null = [IO.Directory]::CreateDirectory($Direct)
+        [IO.File]::Copy($Library, (Join-Path $Direct Client.dll))
+        $script:Records = Get-FixtureRecord 'Client.dll' Simple '1.2.3' $Direct
+        $Evidence.UnversionedFolder = (Get-ModulesWithDependency Client.dll -ErrorAction SilentlyContinue).DependencyVersion
+
         if ($script:HttpAttempted) { throw 'Update check attempted HTTP' }
         $Evidence | Export-Clixml -LiteralPath "$Root/result.xml" -Depth 5
     }
@@ -291,7 +396,7 @@ Describe 'Installed package file entries' {
     }
 
     It 'rejects traversal, absolute, drive and provider entries before consulting a later copy' {
-        $Evidence.Unsafe | Should -Be @($true, $true, $true, $true, $true)
+        $Evidence.Unsafe | Should -Be @($true, $true, $true, $true, $true, $true, $true)
     }
 
     if (!$IsWindows) {
@@ -370,5 +475,31 @@ Describe 'Installed package file entries' {
             $Entry.Errors | Should -Be 0
         }
         if ($IsWindows) { $Evidence.Trailing | Should -Be @($true, $true, $true) }
+    }
+
+    It 'treats only the exact empty inventory error as zero rows and never emits a partial query' {
+        $EmptyId = 'InstalledPackageNotFound,Microsoft.PowerShell.PSResourceGet.Cmdlets.GetInstalledPSResourceCommand'
+        $Evidence.EmptyQueries | Should -BeExactly @(0, $EmptyId, 0, 'InstalledPackageNotFound,OtherCommand', 0, $EmptyId, 0, 'InstalledPackageNotFound,OtherCommand')
+    }
+
+    It 'checks only the selected version under a shared Modules root and preserves direct locations' {
+        $Evidence.Installations | Should -Be @($true, $true)
+        $Evidence.NoFallback | Should -BeTrue
+        $Evidence.InvalidComponents | Should -Be @($true, $true, $true, $true, $true, $true)
+        if (!$IsWindows) { $Evidence.LinkedComponents | Should -Be @($true, $true) }
+    }
+
+    It 'allows literal colons in Unix filenames and directories while rejecting them on Windows' {
+        $Evidence.Colons | Should -Be @($true, $true, $true)
+    }
+
+    It 'reports a missing numeric file version without trying another copy and honors Stop' {
+        $Evidence.Unversioned | Should -BeTrue
+        $Evidence.UnversionedStop | Should -BeTrue
+    }
+
+    It 'rejects conflicting module names or versions in standard direct locations and keeps unversioned folders' {
+        $Evidence.Contradictions | Should -Be @($true, $true, $true, $true)
+        $Evidence.UnversionedFolder | Should -Be $Evidence.Expected
     }
 }
