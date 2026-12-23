@@ -6,7 +6,11 @@ function Get-DPModulePathScope {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Path
+        [string]$Path,
+
+        [switch]$IncludeDescendants,
+
+        [switch]$ResolveCaseAlias
     )
 
     $CurrentUser = @(
@@ -48,11 +52,25 @@ function Get-DPModulePathScope {
         $Full
     }
     $Location = & $Normalize $Path
-    foreach ($Root in $CurrentUser) {
-        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'CurrentUser' }
-    }
-    foreach ($Root in $AllUsers) {
-        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'AllUsers' }
+    foreach ($Group in 'CurrentUser', 'AllUsers') {
+        $Roots = if ($Group -eq 'CurrentUser') { $CurrentUser } else { $AllUsers }
+        foreach ($Root in $Roots) {
+            $Base = & $Normalize $Root
+            if ($Location.Length -ne $Base.Length) {
+                if (!$IncludeDescendants -or !$Location.StartsWith($Base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+            }
+            $Prefix = $Location.Substring(0, $Base.Length)
+            if ($Prefix.Equals($Base, [StringComparison]::Ordinal)) { return $Group }
+            if ($ResolveCaseAlias -and $Prefix.Equals($Base, [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($Prefix)) {
+                try {
+                    if (Test-DPDllPathAlias -Left $Prefix -Right $Base -Directory) { return $Group }
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    Write-Warning "Cannot verify scope for '$Prefix': $_"
+                }
+            }
+        }
     }
     return 'Unknown'
 }

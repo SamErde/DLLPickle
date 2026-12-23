@@ -57,7 +57,9 @@ Replacement for the archived command.
 Find-DLLInPSModulePath -FileName "Microsoft.IdentityModel*.dll" -NewestVersion
 ```
 
-Modern equivalent that narrows results and returns newest matching versions.
+In the unreleased development module this searches by filename alone and
+keeps every path tied for the highest numeric version of each filename.
+Add `-ProductName 'Microsoft Identity'` to retain the previous product filter.
 
 ## PARAMETERS
 

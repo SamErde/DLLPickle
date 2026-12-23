@@ -65,6 +65,9 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
 
 - `Find-DLLInPSModulePath` searches valid `PSModulePath` directories by default.
   Supply `-Path` for other module roots. Known roots help classify scope.
+  On unreleased main, [filename searches](DLLPickle/Find-DLLInPSModulePath.md)
+  work independently of product metadata. Newest results keep ties by actual
+  filename across all searched roots.
 - `Get-ModulesWithDependency` searches PSResourceGet file-list metadata.
 - `Get-ModuleImportCandidate` estimates which named module would import.
 - [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased) compares

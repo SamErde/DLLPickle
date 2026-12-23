@@ -28,7 +28,9 @@ Sets DLLPickle configuration options.
 
 ### [Find-DLLInPSModulePath](DLLPickle/Find-DLLInPSModulePath.md)
 
-Find DLL files in module paths, filtered by product metadata.
+The bare command searches for Microsoft Identity products. In the development
+version, `-FileName` without `-ProductName` searches by filename alone.
+`-NewestVersion` keeps every path tied for the highest numeric file version.
 
 ### [Get-ModuleImportCandidate](DLLPickle/Get-ModuleImportCandidate.md)
 
