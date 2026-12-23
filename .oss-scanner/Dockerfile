@@ -1,5 +1,5 @@
 # Keep the SDK image aligned with global.json; setup.ps1 checks the exact version.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
@@ -8,13 +8,13 @@ ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     NUGET_PACKAGES=/opt/nuget/packages
 
 RUN apt-get update --error-on=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates=20261130ubuntu0.24.04.1 \
-      curl=8.5.0-2ubuntu10.17 \
-      git=1:2.43.0-1ubuntu7.5 \
-      jq=1.7.1-3ubuntu0.24.04.4 \
-      python3=3.12.3-0ubuntu2.1 \
-      procps=2:4.0.4-4ubuntu3.3 \
-      libunwind8=1.6.2-3build1.1 \
+      ca-certificates=20261130ubuntu0.26.04.1 \
+      curl=8.18.0-1ubuntu2.9 \
+      git=1:2.53.0-1ubuntu1.2 \
+      jq=1.8.1-4ubuntu2.2 \
+      python3=3.14.3-0ubuntu2 \
+      procps=2:4.0.4-9ubuntu1 \
+      libunwind8=1.8.3-0ubuntu1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -47,7 +47,9 @@ RUN pwsh -NoLogo -NoProfile -NonInteractive -Command \
 
 # Subsequent restores (including test fixtures) use only the retained package cache.
 # This is image-local; normal repository builds still use their configured feeds.
-RUN useradd --create-home --uid 10001 scanner \
+# Force the offline restore and compile to regenerate every target from the cache.
+RUN rm -rf src/DLLPickle.Build/bin src/DLLPickle.Build/obj \
+    && useradd --create-home --uid 10001 scanner \
     && mkdir -p /root/.config /home/scanner/.config \
       /root/.nuget/NuGet /home/scanner/.nuget/NuGet \
     && cp .oss-scanner/NuGet.Config /root/.nuget/NuGet/NuGet.Config \

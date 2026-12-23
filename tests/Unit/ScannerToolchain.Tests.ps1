@@ -5,11 +5,11 @@ BeforeAll {
 }
 
 Describe 'Scanner and CI toolchain' -Tag 'Unit' {
-    It 'pins a stable SDK and a matching digest-qualified Noble image' {
-        $Sdk.version | Should -Match '^\d+\.\d+\.\d+$'
+    It 'pins a stable SDK and a matching digest-qualified Resolute image' {
+        $Sdk.version | Should -Match '^11\.\d+\.\d+$'
         $Sdk.rollForward | Should -BeExactly 'disable'
         $Sdk.allowPrerelease | Should -BeFalse
-        $Image = 'mcr.microsoft.com/dotnet/sdk:{0}-noble@sha256:' -f $Sdk.version
+        $Image = 'mcr.microsoft.com/dotnet/sdk:{0}-resolute@sha256:' -f $Sdk.version
         $Dockerfile | Should -MatchExactly ('(?m)^FROM ' + [regex]::Escape($Image) + '[a-f0-9]{64}\r?$')
     }
 
@@ -23,8 +23,8 @@ Describe 'Scanner and CI toolchain' -Tag 'Unit' {
         }
         foreach ($Workflow in $Workflows) {
             $Yaml = Get-Content -LiteralPath $Workflow.FullName -Raw
-            $Yaml -match '(?m)^ +["'']?dotnet-version["'']?\s*:' | Should -BeFalse -Because $Workflow.Name
-            $Steps = [regex]::Matches($Yaml, '(?ims)^ +(?:- +)?uses: +["'']?actions/setup-dotnet@.*?(?=^ *- |\z)')
+            $Yaml -match '(?m)(?:^ +|[{,] *)["'']?dotnet-version["'']?\s*:' | Should -BeFalse -Because $Workflow.Name
+            $Steps = [regex]::Matches($Yaml, '(?ims)^ +(?:- +)?["'']?uses["'']?: +["'']?actions/setup-dotnet@.*?(?=^ *- |\z)')
             if ($RequiredSteps.ContainsKey($Workflow.Name)) {
                 $Steps.Count | Should -Be $RequiredSteps[$Workflow.Name] -Because $Workflow.Name
             }
@@ -78,6 +78,13 @@ Describe 'Scanner and CI toolchain' -Tag 'Unit' {
         $Dockerfile | Should -Match 'apt-get update --error-on=any &&'
         $Dockerfile | Should -Match 'git=1:'
         $Dockerfile | Should -Match 'sha256sum --check --strict'
+    }
+
+    It 'discards the online build intermediates before offline acceptance' {
+        $Instructions = $Dockerfile -replace '(?m)^[ \t]*#.*$', ''
+        $LastBuild = $Instructions.LastIndexOf('BuildCrossPlatform', [StringComparison]::OrdinalIgnoreCase)
+        $LastBuild | Should -BeGreaterOrEqual 0
+        $Instructions.Substring($LastBuild) | Should -Match '(?m)^RUN rm -rf src/DLLPickle\.Build/bin src/DLLPickle\.Build/obj \\\r?\n +&&'
     }
 
     It 'limits both users to the image cache and defaults to the scanner user' {

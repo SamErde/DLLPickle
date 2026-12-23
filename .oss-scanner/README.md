@@ -8,7 +8,8 @@ summary: Prepare DLL Pickle for offline security analysis.
 From the repository root on a Linux x64 Docker host:
 
 ```sh
-docker build -f .oss-scanner/Dockerfile -t dllpickle-oss-scanner .
+docker build --pull --no-cache -f .oss-scanner/Dockerfile \
+  -t dllpickle-oss-scanner .
 docker run --rm --network none --cpus 2 --memory 8g \
   dllpickle-oss-scanner pwsh -NoLogo -NoProfile -NonInteractive \
   -File .oss-scanner/test.ps1
@@ -18,6 +19,12 @@ The build downloads framework dependencies and warms test-project restores.
 The second command rebuilds and tests in a new container with no networking
 and no host files mounted. A successful image build alone is not offline
 test evidence.
+
+The scanner uses .NET SDK 11.0.101 on Ubuntu 26.04 LTS (Resolute). The
+PowerShell profiles and net8.0, net9.0 and net10.0 targets are unchanged.
+The build caches the reference packs and removes the build project's
+`bin` and `obj` directories so the first offline run must restore and compile
+again.
 
 The image uses `global.json`, `build/build-tool-versions.json`, and
 `build/powershell-test-matrix.json`. Update the SDK image tag and digest
