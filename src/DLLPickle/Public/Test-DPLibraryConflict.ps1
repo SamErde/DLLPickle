@@ -1,20 +1,20 @@
 function Test-DPLibraryConflict {
     <#
     .SYNOPSIS
-        Reports known module conflicts that are active in the current PowerShell session.
+        Deprecated. Warns about known combinations of loaded module names.
     .DESCRIPTION
-        Compares DLLPickle's shipped knownConflicts list against the modules currently imported and
-        writes a warning for each conflict whose modules are all loaded together (a combination known
-        to fail, such as Az.Storage + ExchangeOnlineManagement sharing an incompatible Microsoft.OData
-        version). Returns the active conflict objects. Advisory only - never throws.
+        Equivalent to Find-DPModuleConflict -Warn. Each call warns before returning
+        matching rules. -WarningAction Stop can prevent output. Use Find-DPModuleConflict
+        for quiet inspection. The command remains through the first major release
+        containing its replacement. Missing or invalid catalogs now produce errors.
     .PARAMETER KnownConflictsPath
-        Optional path to a knownConflicts JSON file. Defaults to the file shipped with the module.
+        Literal path to a JSON rule array. See Find-DPModuleConflict for the schema.
     .OUTPUTS
-        The active conflict entries (or nothing if none are active).
+        DLLPickle.ModuleConflict. A rule match cannot establish version compatibility.
     .EXAMPLE
-        Test-DPLibraryConflict
+        Test-DPLibraryConflict -ErrorAction Stop
 
-        Warns if any known-incompatible module combination is currently loaded.
+        Warn about matching rules and stop on catalog errors.
     #>
     [CmdletBinding()]
     param(
@@ -22,13 +22,10 @@ function Test-DPLibraryConflict {
         [string]$KnownConflictsPath
     )
 
-    process {
-        $Conflicts = Get-DPKnownConflict -Path $KnownConflictsPath
-        $LoadedModule = @(Get-Module | Select-Object -ExpandProperty Name)
-        $Active = @(Test-DPModuleConflict -Conflict $Conflicts -LoadedModule $LoadedModule)
-        foreach ($Entry in $Active) {
-            Write-Warning -Message (Format-DPConflictWarning -Conflict $Entry)
-        }
-        $Active
+    $PSDefaultParameterValues = @{ Disabled = $true }
+    $Options = @{}
+    if ($PSBoundParameters.ContainsKey('KnownConflictsPath')) {
+        $Options.KnownConflictsPath = $KnownConflictsPath
     }
+    Find-DPModuleConflict -Warn @Options
 }

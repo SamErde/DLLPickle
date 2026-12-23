@@ -131,7 +131,7 @@ used the assembly. Compare files separately in a clean process with
   before searching with `Find-DLLInPSModulePath -Path` and `-FileName`.
 - `Get-ModulesWithDependency` (deprecated in the next release) keeps one
   summary per matching resource per request. It checks only the first listed match.
-- `Test-DPLibraryConflict` checks loaded module names in the current session. The default list covers #174 only. Missing rules can leave you with no entries. An empty result cannot rule out #343 or prove compatibility.
+- [Find-DPModuleConflict](docs/DLLPickle/Find-DPModuleConflict.md) (unreleased) returns one rule per matching combination of loaded names. Use `-Warn` for advice or `-ErrorAction Stop` to require a valid catalog. Gallery 2.4.0 uses `Test-DPLibraryConflict -Verbose`. It becomes a deprecated warning-enabled wrapper in the next release. The shipped list covers only #174. An empty report cannot rule out #343 or prove compatibility.
 - `Get-DPConfig` and `Set-DPConfig` read and change DLLPickle settings.
 
 See [session checks](docs/Troubleshooting.md#check-module-locations), the [docs index](docs/index.md) and the [command reference](docs/DLLPickle.md).

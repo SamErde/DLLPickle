@@ -66,9 +66,13 @@ Imports DLLPickle dependency libraries.
 
 Runs `Import-DPLibrary` and imports the validated base-profile modules (Exchange Online, Microsoft Teams, Microsoft Graph, and Az.Accounts) in a known-good order.
 
-### Test-DPLibraryConflict
+### [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md)
 
-Reports known-incompatible module combinations loaded in the current session (for example the Az.Storage + ExchangeOnlineManagement OData conflict, issue #174), with the reason and the separate-process workaround. _(The per-command help page is generated during the in-progress `Microsoft.PowerShell.PlatyPS` migration.)_
+Lists known rules matching loaded module names (unreleased). Use `-Warn` for advice.
+
+### [Test-DPLibraryConflict](DLLPickle/Test-DPLibraryConflict.md)
+
+Warns and returns matching rules. Deprecated in the next release.
 
 ## Archived Commands
 

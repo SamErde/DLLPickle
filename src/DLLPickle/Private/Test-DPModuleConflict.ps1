@@ -22,12 +22,14 @@ function Test-DPModuleConflict {
     )
 
     process {
+        $Loaded = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($Name in $LoadedModule) { $null = $Loaded.Add($Name) }
         foreach ($Entry in @($Conflict)) {
             $Modules = @($Entry.modules)
             if ($Modules.Count -eq 0) { continue }
             $AllLoaded = $true
             foreach ($Name in $Modules) {
-                if ($LoadedModule -notcontains $Name) { $AllLoaded = $false; break }
+                if (!$Loaded.Contains($Name)) { $AllLoaded = $false; break }
             }
             if ($AllLoaded) { $Entry }
         }

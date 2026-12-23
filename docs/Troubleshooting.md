@@ -183,12 +183,12 @@ Get-Module -Name Microsoft.Graph.Authentication, ExchangeOnlineManagement, Az.St
     Format-List Name, Version, Path
 ```
 
-Compare these paths with the candidates. They identify loaded modules but cannot tell you which DLL a command used. Run `Test-DPLibraryConflict -Verbose` only if the copy of DLLPickle already loaded here exports it. Don't import anything just to trigger a warning.
+Compare these paths with the candidates. They identify loaded modules but cannot tell you which DLL a command used. If DLLPickle is already loaded, use `Test-DPLibraryConflict -Verbose` on Gallery 2.4.0 or [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) on unreleased main. Add `-Warn` to the new command for advice. Don't import anything just to trigger a warning.
 
 The default list in 2.4.0 and unreleased `main` covers only #174. It cannot rule out #343.
 
 - **A #174 conflict warning** means both Az.Storage and ExchangeOnlineManagement appear in the loaded module list. The check doesn't compare versions or reproduce the failure. For the documented OData error, separate the workloads.
-- **If the command returns no entries, compatibility is still unknown.** A module may be absent, the list may omit your case, or the file may be missing or fail to parse. Check verbose messages and the original error.
+- **If the command returns no entries, compatibility is still unknown.** A module may be absent or the list may omit your case. In 2.4.0 a missing or malformed file can also leave no entries. Check verbose messages. On unreleased main both manual commands report invalid catalogs as errors. Use `-ErrorAction Stop` to distinguish failure from a valid empty report. Keep the original error for diagnosis.
 
 ### Optional preload commands
 

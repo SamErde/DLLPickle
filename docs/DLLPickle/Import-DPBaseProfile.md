@@ -18,6 +18,8 @@ Import-DPBaseProfile [[-ModuleName] <String[]>] [-Force] [-ShowLoaderExceptions]
 
 ## Description
 
+On unreleased main, `Import-DPBaseProfile` checks known combinations again after all requested imports succeed. Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
+
 **Breaking change for the next major version.** Gallery 2.4.0 can continue importing
 modules after a failed preload row. On unreleased `main`, a setup error stops the
 profile unchanged, without a summary. Failed, empty or malformed results emit one

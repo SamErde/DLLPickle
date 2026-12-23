@@ -9,6 +9,8 @@
     dependencies and appends unresolved entries alphabetically. This command does not
     download newer libraries or guarantee that a later module can use the selected version.
 
+    Checks known combinations already loaded at the end of preload. Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
+
     .PARAMETER ShowLoaderExceptions
     Show additional diagnostics for type load exceptions. The result retains available
     loader exceptions regardless of this switch. Use -Verbose for first-attempt details.

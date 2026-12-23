@@ -4,6 +4,7 @@ BeforeAll {
     . (Join-Path $RepoRoot 'src\DLLPickle\Private\Get-DPKnownConflict.ps1')
     . (Join-Path $RepoRoot 'src\DLLPickle\Private\Format-DPConflictWarning.ps1')
     . (Join-Path $RepoRoot 'src\DLLPickle\Private\Invoke-DPConflictCheck.ps1')
+    . (Join-Path $RepoRoot 'src\DLLPickle\Public\Find-DPModuleConflict.ps1')
     . (Join-Path $RepoRoot 'src\DLLPickle\Public\Test-DPLibraryConflict.ps1')
 
     $script:SampleConflict = [PSCustomObject]@{

@@ -9,6 +9,8 @@ function Import-DPBaseProfile {
     and terminates before any service import. If a module fails, that row is emitted
     and subsequent imports stop. This command does not authenticate to any service.
 
+    Checks known combinations again after all requested imports succeed. Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
+
     .PARAMETER ModuleName
     Modules to import in the supplied order. Defaults to ExchangeOnlineManagement,
     MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts.
@@ -172,6 +174,12 @@ function Import-DPBaseProfile {
                 )
                 $PSCmdlet.ThrowTerminatingError($ErrorRecord)
             }
+        }
+
+        try {
+            Invoke-DPConflictCheck
+        } catch {
+            Write-Verbose "Invoke-DPConflictCheck failed. $_"
         }
     }
 }

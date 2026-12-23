@@ -25,6 +25,8 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
 
 ## DESCRIPTION
 
+On unreleased main, `Import-DPLibrary` checks known combinations already loaded at the end of preload. Automatic checks share one warning attempt per rule ID until DLLPickle reloads. Use Find-DPModuleConflict after later imports.
+
 **Correction to `Get-Help Import-DPLibrary -Full` in Gallery and GitHub
 2.4.0.** Despite the help text, preload does not fetch
 the latest dependencies or guarantee backward compatibility or freedom from
