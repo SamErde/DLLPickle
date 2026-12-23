@@ -12,6 +12,8 @@ function Get-DPModuleDll {
     Searches skip linked files and directory links. On Unix only regular files are inspected.
     For a Unix path containing a literal backslash, the system test utility must be available
     at /usr/bin/test or /bin/test to verify the file type.
+    If the Unix file type cannot be determined, the command reports a read error and omits
+    all rows from that installation.
     If selected installations overlap, the closest module base owns the file. Ties use module name,
     then full path in ordinal order. If both match, the highest supplied module version wins.
     An inaccessible assembly identity raises a read error and leaves the file visible unless you use
@@ -87,10 +89,30 @@ function Get-DPModuleDll {
             $Path = $Module.PSBase.Path
             $Base = if ($ModuleBase -and [IO.Path]::IsPathFullyQualified($ModuleBase)) { [IO.DirectoryInfo]::new($ModuleBase) }
             $Version = $null
+            $LinkedVersionParent = $Base -and $Base.Parent -and [version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget
+            if ($LinkedVersionParent -and $Base.Name.Equals($Name, [StringComparison]::Ordinal)) {
+                # A module named 1.2 can sit directly below a linked search root.
+                $NormalizeRoot = {
+                    param([string]$Directory)
+                    $Full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Directory))
+                    if ($IsWindows -and $Full[1] -eq ':') {
+                        $Full = $Full.Substring(0, 1).ToUpperInvariant() + $Full.Substring(1)
+                    }
+                    $Full
+                }
+                $ParentPath = & $NormalizeRoot $Base.Parent.FullName
+                foreach ($Root in $env:PSModulePath -split [IO.Path]::PathSeparator) {
+                    if (![IO.Path]::IsPathFullyQualified($Root)) { continue }
+                    if ($ParentPath.Equals((& $NormalizeRoot $Root), [StringComparison]::Ordinal)) {
+                        $LinkedVersionParent = $false
+                        break
+                    }
+                }
+            }
             if (![string]::Equals($Module.ModuleBase, $ModuleBase, [StringComparison]::Ordinal) -or
                 ![string]::Equals($Module.Path, $Path, [StringComparison]::Ordinal) -or
                 !$Base.Exists -or !$Base.Parent -or $Base.LinkTarget -or
-                ([version]::TryParse($Base.Name, [ref]$Version) -and $Base.Parent.LinkTarget) -or
+                $LinkedVersionParent -or
                 !$Path -or ![IO.Path]::IsPathFullyQualified($Path) -or ![IO.File]::Exists($Path)) {
                 Write-Error "No usable installation of '$Name' at '$ModuleBase'." -Category ObjectNotFound -TargetObject $Module
                 continue

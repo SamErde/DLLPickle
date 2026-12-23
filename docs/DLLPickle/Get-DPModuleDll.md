@@ -118,8 +118,9 @@ no-match message.
 The search skips linked files and directory links. On Unix it ignores pipes,
 devices and other non-regular entries. For Unix paths containing a literal
 backslash, the command uses the system `test` utility at `/usr/bin/test` or
-`/bin/test` to check the file type. If the file type cannot be determined,
-the search reports a read error. Use real installation paths.
+`/bin/test` to check the file type. If the Unix file type cannot be determined,
+the command reports a read error and omits all rows from that installation.
+Use real installation paths.
 The command rejects linked installation bases and linked module directories
 above version folders.
 

@@ -1178,4 +1178,41 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
             Should -Throw '*Directory changed*'
         Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Queued } -Exactly -Times 0
     }
+
+    It 'recognizes a version shaped module name under a linked configured root' {
+        $Source = Initialize-TestInstallation "$TestDrive/numeric" '1.2' '1.2'
+        Copy-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll" -Destination $Source
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        foreach ($Leaf in 'modules', '1.2') {
+            $Root = New-Item -Path "$TestDrive/$Leaf" -ItemType $LinkType -Target (Split-Path $Source)
+            $env:PSModulePath = $Root.FullName
+            $Base = Join-Path $Root.FullName '1.2'
+            $Candidate = Get-ModuleImportCandidate -Name '1.2' -ErrorAction Stop
+            $Candidate.ModuleBase | Should -BeExactly $Base
+            $Selected = Get-Module -ListAvailable -Name "$Base/1.2.psd1"
+            $Selected.ModuleBase | Should -BeExactly $Base
+            $Rows = @(
+                Get-DPModuleDll -ModuleName '1.2' -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+                $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+            )
+            $Rows.Count | Should -Be 2
+            foreach ($Row in $Rows) {
+                $Row.FullName | Should -BeExactly (Join-Path $Base Microsoft.Identity.Client.dll)
+                $Row.ModuleName | Should -BeExactly '1.2'
+                $Row.ModuleVersion | Should -Be ([version]'1.2')
+            }
+            if ($IsWindows -and $Root.FullName[1] -eq ':') {
+                $Drive = $Root.FullName.Substring(0, 1)
+                $OtherCase = if ($Drive -ceq $Drive.ToUpperInvariant()) { $Drive.ToLowerInvariant() } else { $Drive.ToUpperInvariant() }
+                $env:PSModulePath = $OtherCase + $Root.FullName.Substring(1)
+                $Exact = $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop
+                $Exact.FullName | Should -BeExactly (Join-Path $Base Microsoft.Identity.Client.dll)
+            }
+        }
+
+        # The same path is now a linked module folder containing version 1.2.
+        $env:PSModulePath = $TestDrive
+        { $Selected | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } |
+            Should -Throw '*No usable installation*'
+    }
 }
