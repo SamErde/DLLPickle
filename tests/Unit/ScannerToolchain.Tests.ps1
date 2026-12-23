@@ -37,6 +37,20 @@ Describe 'Scanner and CI toolchain' -Tag 'Unit' {
         }
     }
 
+    It 'routes root SDK changes to package validation on push and pull requests' {
+        $Workflow = Get-Content -LiteralPath (Join-Path $Root '.github/workflows/Validate-Packages.yml') -Raw
+        $Events = [regex]::Match($Workflow, '(?ms)^on:\r?\n(?<Events>.*?)(?=^[A-Za-z][\w-]*:|\z)').Groups['Events'].Value
+        $Expected = @('  workflow_dispatch:')
+        foreach ($Trigger in 'push', 'pull_request') {
+            $Expected += "  ${Trigger}:", '    branches: [main]', '    paths:'
+            foreach ($Path in 'global.json', 'src/DLLPickle.Build/**', 'src/DLLPickle.Build/packages.lock.json', '.github/workflows/Validate-Packages.yml') {
+                $Expected += "      - '$Path'"
+            }
+        }
+        # Check the complete canonical event block so later exclusions cannot be hidden by comments or scalar syntax.
+        ($Events.TrimEnd() -replace '\r\n', "`n") | Should -BeExactly ($Expected -join "`n")
+    }
+
     It 'rejects a different installed SDK before downloading any tools' {
         $Scanner = New-Item -ItemType Directory -Path (Join-Path $TestDrive '.oss-scanner')
         Copy-Item -LiteralPath (Join-Path $Root '.oss-scanner/setup.ps1') -Destination $Scanner.FullName
