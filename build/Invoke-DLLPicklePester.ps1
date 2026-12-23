@@ -102,6 +102,13 @@ try {
                 $_.ErrorRecord.Count -eq 1 -and $_.ErrorRecord[0].FullyQualifiedErrorId -eq 'PesterTestSkipped' -and
                 $_.ErrorRecord[0].Exception.Message -ceq ('is skipped, because MetadataLoadContext is available in the isolated child process, ' +
                     'so the metadata-only fallback path is not exercised.')) { return $false }
+            # The existing Linux ACL fixture reports ENOTSUP as an explicit runtime capability skip.
+            if ($IsLinux -and [IO.File]::Exists('/usr/bin/python3') -and $_.Result -eq 'Skipped' -and -not $_.Skip -and
+                (Split-Path $_.ScriptBlock.File -Leaf) -ceq 'DPConfig.Persistence.Tests.ps1' -and
+                $_.ExpandedPath -ceq ('DLLPickle preferences on disk.' +
+                    'preserves a named ACL without granting access to the owning group') -and
+                $_.ErrorRecord.Count -eq 1 -and $_.ErrorRecord[0].FullyQualifiedErrorId -ceq 'PesterTestSkipped' -and
+                $_.ErrorRecord[0].Exception.Message -ceq 'is skipped, because TestDrive does not support POSIX ACLs.') { return $false }
             -not $_.Executed -or $_.Result -ne 'Passed'
         })
     $Discovered = $TestResults.Tests.ScriptBlock.File

@@ -92,6 +92,50 @@ Describe 'Isolated Pester exit status' -Tag Unit {
         ([xml](Get-Content $Report -Raw)).SelectSingleNode("//test-case[@name='control.actually runs']").result | Should -Be 'Success'
     }
 
+    It 'classifies <Scenario> ACL capability skip' -ForEach @(
+        @{ Scenario = 'the exact runtime'; Fault = 'none' }
+        @{ Scenario = 'a case-mismatched file'; Fault = 'file' }
+        @{ Scenario = 'a case-mismatched name'; Fault = 'name' }
+        @{ Scenario = 'a case-mismatched reason'; Fault = 'reason' }
+        @{ Scenario = 'a discovery'; Fault = 'discovery' }
+        @{ Scenario = 'a skip-only suite with the exact runtime'; Fault = 'skip-only' }
+    ) {
+        $File = 'DPConfig.Persistence.Tests.ps1'
+        $Name = 'preserves a named ACL without granting access to the owning group'
+        $Reason = 'TestDrive does not support POSIX ACLs.'
+        if ($Fault -eq 'file') { $File = 'dpConfig.Persistence.Tests.ps1' }
+        if ($Fault -eq 'name') { $Name = 'Preserves a named ACL without granting access to the owning group' }
+        if ($Fault -eq 'reason') { $Reason = 'testDrive does not support POSIX ACLs.' }
+        $Skip = if ($Fault -eq 'discovery') { ' -Skip' } else { '' }
+        Set-Content (Join-Path $Suite $File) @"
+Describe 'DLLPickle preferences on disk' {
+    It '$Name'$Skip { Set-ItResult -Skipped -Because '$Reason' }
+}
+"@
+        if ($Fault -ne 'skip-only') {
+            Set-Content (Join-Path $Suite 'Green.Tests.ps1') $Green
+        }
+        $Output = & ([Environment]::ProcessPath) @Arguments 2>&1
+        $ExitCode = $LASTEXITCODE
+        $AllowedSkip = $IsLinux -and [IO.File]::Exists('/usr/bin/python3') -and $Fault -in @('none', 'skip-only')
+        if ($AllowedSkip -and $Fault -eq 'none') {
+            $ExitCode | Should -Be 0 -Because 'the existing Linux ACL fixture reports an allowed capability skip'
+        } else {
+            $ExitCode | Should -Not -Be 0 -Because ($Output -join ' ')
+        }
+        $Run = Get-Content $Summary -Raw | ConvertFrom-Json
+        $Run.Result | Should -Be $(if ($AllowedSkip -and $Fault -eq 'none') { 'Passed' } else { 'Failed' })
+        $Run.PassedCount | Should -Be $(if ($Fault -eq 'skip-only') { 0 } else { 1 })
+        $Run.SkippedCount | Should -Be 1
+        @($Run.UnexpectedTests).Count | Should -Be $(if ($AllowedSkip) { 0 } else { 1 })
+        $Xml = [xml](Get-Content $Report -Raw)
+        $Case = $Xml.SelectSingleNode("//test-case[@name='DLLPickle preferences on disk.$Name']")
+        $Case.result | Should -BeExactly 'Ignored'
+        $Case.executed | Should -BeExactly 'False'
+        $Case.success | Should -BeExactly 'False'
+        $Xml.DocumentElement.skipped | Should -BeExactly '1'
+    }
+
     It 'rejects <Fault> without a passing case' -ForEach @(
         @{ Fault = 'zero tests'; Body = '# empty' }
         @{ Fault = 'only excluded tests'; Body = "Describe 'live' -Tag LiveRepro { It 'excluded' { throw 'unexpected' } }" }
