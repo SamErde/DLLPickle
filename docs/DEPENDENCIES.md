@@ -14,7 +14,7 @@ Unreleased `main` builds three physically isolated bundles for the exact profile
 closed on an undeclared or mismatched profile. Legacy Windows PowerShell 5.1 and
 .NET Framework dependency paths are not supported by the automated preloader.
 
-Use `Find-DLLInPSModulePath -Path` from Core for Windows PowerShell roots outside `PSModulePath`. Known roots classify scope. Candidate helpers search `PSModulePath`, `Get-ModulesWithDependency` relies on PSResourceGet file-list metadata and `Test-DPLibraryConflict` inspects loaded modules. See [Troubleshooting](Troubleshooting.md).
+Use `Find-DLLInPSModulePath -Path` from Core for Windows PowerShell roots outside `PSModulePath`. Known roots classify scope. Candidate helpers search `PSModulePath`, [Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md) (unreleased) and the deprecated `Get-ModulesWithDependency` require PSResourceGet for installed file lists, and `Test-DPLibraryConflict` inspects loaded modules. See [Troubleshooting](Troubleshooting.md).
 
 ## Purpose
 

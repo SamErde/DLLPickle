@@ -164,7 +164,16 @@ if (Test-Path -LiteralPath $root -PathType Container) {
 }
 ```
 
-`Get-ModulesWithDependency` relies on PSResourceGet and its installed file lists. If metadata is incomplete, check the module folders directly.
+On unreleased main, use
+[Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md)
+with `-FileName Microsoft.Identity.Client.dll -Verbose` to see recorded
+paths and identify missing lists. A retrieval error stops the search.
+An empty result cannot rule out a file on disk. Search the actual module
+directory with `Find-DLLInPSModulePath -Path $moduleBase -FileName Microsoft.Identity.Client.dll`
+using its actual path for `$moduleBase`. Alternatively, pipe a matching
+`PSModuleInfo` to `Get-DPModuleDll -FileName Microsoft.Identity.Client.dll`. An import candidate may be elsewhere.
+The deprecated `Get-ModulesWithDependency` checks only the first listed
+match and leaves its version null if the file is missing.
 
 **In the affected session**, outside the #343 retry, see what's already loaded. Substitute your module names as needed.
 

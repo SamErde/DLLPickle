@@ -68,7 +68,13 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
   On unreleased main, [filename searches](DLLPickle/Find-DLLInPSModulePath.md)
   work independently of product metadata. Newest results keep ties by actual
   filename across all searched roots.
-- `Get-ModulesWithDependency` searches PSResourceGet file-list metadata.
+- [Find-DPPackageFileEntry](DLLPickle/Find-DPPackageFileEntry.md) (unreleased)
+  reports distinct paths from PSResourceGet file lists. It retains stale
+  entries and warns once for missing lists. Neither presence on disk nor a
+  runtime dependency follows from a listing.
+- `Get-ModulesWithDependency` (deprecated in the next release) checks the
+  first matching entry in list order per resource per request. An unreadable
+  file produces a diagnostic and a null version, even if another copy exists.
 - `Get-ModuleImportCandidate` estimates which named module would import.
 - [Get-DPModuleDll](DLLPickle/Get-DPModuleDll.md) (unreleased) compares
   individual copies of a named DLL within estimated candidates or exact
