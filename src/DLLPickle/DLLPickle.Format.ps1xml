@@ -2,6 +2,36 @@
 <Configuration>
     <ViewDefinitions>
         <View>
+            <Name>DLLPickle.LoadedAssembly</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.LoadedAssembly</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Label>AssemblyName</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>AssemblyVersion</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>LoadContext</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>Location</Label></TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>AssemblyName</PropertyName></TableColumnItem>
+                            <TableColumnItem><PropertyName>AssemblyVersion</PropertyName></TableColumnItem>
+                            <TableColumnItem>
+                                <ScriptBlock>
+                                    if (!$_.LoadContext) { '&lt;unnamed&gt;' }
+                                    elseif (!$_.IsDefault -and $_.LoadContext -eq 'Default') { "Private: $($_.LoadContext)" }
+                                    else { $_.LoadContext }
+                                </ScriptBlock>
+                            </TableColumnItem>
+                            <TableColumnItem><PropertyName>Location</PropertyName></TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.ModuleDll</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.ModuleDll</TypeName>

@@ -40,6 +40,10 @@ Estimates the import candidate for a given module name.
 
 Lists matching DLL files in selected installations (unreleased).
 
+### [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md)
+
+Lists loaded assembly instances in the current process and their load contexts (unreleased).
+
 ### [Get-ModulesWithDependency](DLLPickle/Get-ModulesWithDependency.md)
 
 Finds installed PowerShell modules that have a common file dependency.

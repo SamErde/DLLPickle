@@ -96,11 +96,28 @@ candidates. Piped module objects preserve the exact installations you selected.
 Compare `RelativePath` and `FileVersion` for each copy. A blank version means
 the version was unavailable or could not be parsed.
 
+### Inspect assemblies after imports
+
+If the development command [Get-DPLoadedAssembly](docs/DLLPickle/Get-DPLoadedAssembly.md)
+is already available, run it **in the affected process**. Gallery 2.4.0 does
+not include it. Keep the separate #343 service retry free of DLLPickle.
+
+```powershell
+Get-DPLoadedAssembly -Name Microsoft.Identity.Client | Format-List *
+```
+
+Each row represents one loaded instance. Compare `AssemblyVersion` and
+`LoadContext`. Check `IsDefault` because context names can repeat. No rows
+means no match at snapshot time. A match does not identify the command that
+used the assembly. Compare files separately in a clean process with
+`Get-DPModuleDll`.
+
 ### Commands
 
 - `Get-ModuleImportCandidate` estimates which installed module PowerShell might select.
 - `Get-DPModuleDll` (unreleased) lists non-linked copies of a named DLL in
   selected installations.
+- `Get-DPLoadedAssembly` (unreleased) lists assembly instances in this process.
 - `Get-ModulesWithVersionSortedIdentityClient` summarizes MSAL by candidate. It
   is deprecated in the next release.
 - [Find-DLLInPSModulePath](docs/DLLPickle/Find-DLLInPSModulePath.md) searches module directories.
