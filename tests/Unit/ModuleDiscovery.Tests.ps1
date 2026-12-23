@@ -513,7 +513,7 @@ Describe 'Module discovery' {
         @($Records | Where-Object { $_ -isnot [System.Management.Automation.VerboseRecord] }).Count | Should -Be 0
         $Records.Message -join ' ' | Should -Match 'No .*Nothing.dll.*DPAbsentFile'
 
-        Mock Get-DPInstallationFile -ModuleName DLLPickle {
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle {
             if (@($LiteralPath).Count -ne 1 -or $LiteralPath -cne $Alpha) {
                 throw 'Recursive search escaped the candidate'
             }
@@ -522,7 +522,7 @@ Describe 'Module discovery' {
         $Rows = @(Get-DPModuleDll -ModuleName DPMissing, DPAbsent -FileName Nothing.dll -ErrorAction SilentlyContinue -ErrorVariable Missing)
         $Rows.Count | Should -Be 0
         $Missing.Count | Should -Be 2
-        Should -Invoke Get-DPInstallationFile -ModuleName DLLPickle -Exactly -Times 0
+        Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -Exactly -Times 0
         $Names = $null, ' ', 'DPAlpha', 'DPMissing'
         $Valid = Get-DPModuleDll -ModuleName $Names -FileName Microsoft.Identity.Client.dll -ErrorAction SilentlyContinue -ErrorVariable Problems
         $Valid.ModuleBase | Should -BeExactly $Alpha
@@ -543,7 +543,7 @@ Describe 'Module discovery' {
         $null = New-Item -Path $Parent -ItemType $LinkType -Target "$TestDrive/savedParent"
         Move-Item -LiteralPath $Redirect -Destination "$TestDrive/savedVersion"
         $null = New-Item -Path $Redirect -ItemType $LinkType -Target "$TestDrive/savedVersion"
-        Mock Get-DPInstallationFile -ModuleName DLLPickle {
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle {
             if ($LiteralPath -cne $Alpha) { throw 'Invalid recursion' }
             Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
         }
@@ -552,13 +552,13 @@ Describe 'Module discovery' {
         $Rows.Count | Should -Be 1
         $Rows[0].ModuleBase | Should -BeExactly $Alpha
         $Problems.Count | Should -Be 3
-        Should -Invoke Get-DPInstallationFile -ModuleName DLLPickle -Exactly -Times 1
+        Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -Exactly -Times 1
         { $Selections | Get-DPModuleDll -FileName Microsoft.Identity.Client.dll -ErrorAction Stop } | Should -Throw '*installation*'
     }
 
     It 'reports an inaccessible installation without claiming a successful empty search' {
         $Base = Initialize-TestInstallation $First DPDenied
-        Mock Get-DPInstallationFile -ModuleName DLLPickle -ParameterFilter { $LiteralPath -eq $Base } {
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -eq $Base } {
             throw [UnauthorizedAccessException]::new('Access denied')
         }
         $Records = @(Get-DPModuleDll -ModuleName DPDenied, DPAlpha -FileName Microsoft.Identity.Client.dll -Verbose -ErrorVariable Problems -ErrorAction SilentlyContinue 4>&1)
@@ -616,9 +616,9 @@ Describe 'Module discovery' {
     It 'rejects an unrelated directory overlaid on a file-backed object without searching it' {
         $Selected = Get-Module -ListAvailable -Name DPAlpha
         $Selected | Add-Member -MemberType NoteProperty -Name ModuleBase -Value $First -Force
-        Mock Get-DPInstallationFile -ModuleName DLLPickle { throw 'Unexpected search' }
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle { throw 'Unexpected search' }
         { $Selected | Get-DPModuleDll -FileName Anything.dll -ErrorAction Stop } | Should -Throw '*installation*'
-        Should -Invoke Get-DPInstallationFile -ModuleName DLLPickle -Exactly -Times 0
+        Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -Exactly -Times 0
     }
 
     It 'reports a locked DLL while retaining its path and accessible peers' {
@@ -649,7 +649,7 @@ Describe 'Module discovery' {
             $State.Parent
         }.GetNewClosure()
         $Selected | Add-Member -MemberType ScriptProperty -Name ModuleBase -Value $Getter -Force
-        Mock Get-DPInstallationFile -ModuleName DLLPickle {
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle {
             if ($LiteralPath -cne $Alpha) { throw 'Unexpected search' }
             Get-Item -LiteralPath "$Alpha/Microsoft.Identity.Client.dll"
         }
@@ -887,7 +887,7 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
         $Base = Initialize-TestInstallation $First DPText
         Initialize-TestLibrary $Base '1.0.0.0'
         Initialize-TestLibrary "$Base/other" '2.0.0.0'
-        Mock Get-DPInstallationFile -ModuleName DLLPickle {
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle {
             foreach ($File in (Get-Item -LiteralPath "$Base/Microsoft.Identity.Client.dll", "$Base/other/Microsoft.Identity.Client.dll")) {
                 $Info = if ($File.Directory.Name -eq 'other') {
                     [pscustomobject]@{ FileVersion = ''; ProductVersion = 'preview'; ProductName = ' ' }
@@ -1006,6 +1006,55 @@ if ($Summary.DLLVersion -ne [version]'8.0.0.0') { exit 3 }
             $Rows[0].FullName | Should -BeExactly ([IO.Path]::Combine($Base, 'Microsoft.Identity.Client.dll'))
             $Expected = if ($Distinct -and $Parent -ceq $Lower) { '7.0.0.0' } else { '8.0.0.0' }
             $Rows[0].FileVersion | Should -Be ([version]$Expected)
+        }
+    }
+
+    It 'descends into readable nonlink reparse entries but never into a linked sibling' {
+        $Base = Initialize-TestInstallation $First DPReparse
+        $Local = [IO.Directory]::CreateDirectory("$Base/local[1]").FullName
+        $File = [IO.Path]::Combine($Local, 'Peer.dll')
+        [IO.File]::Copy("$Alpha/Microsoft.Identity.Client.dll", $File)
+        $Outside = [IO.Directory]::CreateDirectory("$Second/outside").FullName
+        [IO.File]::WriteAllText("$Outside/Peer.dll", 'unrelated')
+        $LinkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        $Link = New-Item -Path "$Base/linked" -ItemType $LinkType -Target $Outside
+        $Link.LinkTarget | Should -Not -BeNullOrEmpty
+
+        # Simulate the flag on a real directory and file at the point of enumeration.
+        # The sibling is a real redirect. Refuse to enumerate it even if asked.
+        Mock Get-DPInstallationEntry -ModuleName DLLPickle {
+            if ($LiteralPath -cne $Base -and $LiteralPath -cne $Local) { throw 'Unexpected descent' }
+            foreach ($Entry in [IO.DirectoryInfo]::new($LiteralPath).EnumerateFileSystemInfos()) {
+                if ($Entry.FullName -ceq $Local -or $Entry.FullName -ceq $File) {
+                    $Flags = $Entry.Attributes -bor [IO.FileAttributes]::ReparsePoint
+                    $Entry | Add-Member -NotePropertyName Attributes -NotePropertyValue $Flags -Force
+                    if (!$Entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $Entry.LinkTarget) {
+                        throw 'Expected a nonlink reparse entry'
+                    }
+                }
+                $Entry
+            }
+        }
+        $Loop = New-Item -Path "$Local/loop" -ItemType $LinkType -Target $Base
+        try {
+            $Rows = @(Get-DPModuleDll -ModuleName DPReparse -FileName Peer.dll -ErrorAction Stop)
+            Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Local } -Exactly -Times 1
+            Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Link.FullName } -Exactly -Times 0
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly $File
+            $Rows[0].FileVersion | Should -Be ([version]'6.9.0.0')
+            Should -Invoke Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Loop.FullName } -Exactly -Times 0
+
+            Mock Get-DPInstallationEntry -ModuleName DLLPickle -ParameterFilter { $LiteralPath -ceq $Local } {
+                throw [UnauthorizedAccessException]::new('Nested access denied')
+            }
+            $Records = @(Get-DPModuleDll -ModuleName DPReparse -FileName Peer.dll -ErrorAction Continue 2>&1)
+            $Records.Count | Should -Be 1
+            $Records[0].TargetObject | Should -BeExactly $Base
+            $Records[0].ToString() | Should -Match 'Nested access denied'
+            { Get-DPModuleDll -ModuleName DPReparse -FileName Peer.dll -ErrorAction Stop } | Should -Throw '*Nested access denied*'
+        } finally {
+            $Loop.Delete()
         }
     }
 }

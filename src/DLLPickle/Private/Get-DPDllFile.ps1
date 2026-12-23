@@ -23,7 +23,19 @@ function Get-DPDllFile {
             # The MSAL summary historically combines provider filtering with PowerShell equality.
             Get-ChildItem @Search -File -Filter $FileName -Recurse -Force -FollowSymlink:$false
         } else {
-            Get-DPInstallationFile @Search
+            # A reparse point can be a readable local file or directory. Check for
+            # actual redirects before descending rather than filtering by attribute.
+            $Pending = [System.Collections.Generic.Stack[string]]::new()
+            $Pending.Push($Search.LiteralPath)
+            while ($Pending.Count) {
+                foreach ($Entry in (Get-DPInstallationEntry -LiteralPath $Pending.Pop())) {
+                    if ($Entry -is [IO.DirectoryInfo]) {
+                        if (!$Entry.LinkTarget) { $Pending.Push($Entry.FullName) }
+                    } else {
+                        $Entry
+                    }
+                }
+            }
         }
     } |
         ForEach-Object {
