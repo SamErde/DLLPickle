@@ -62,9 +62,9 @@ Deprecated in the next release.
 
 Imports DLLPickle dependency libraries.
 
-### [Import-DPBaseProfile](Import-DPBaseProfile.md)
+### [Import-DPModuleProfile](Import-DPModuleProfile.md)
 
-Imports DLLPickle libraries and the validated base Microsoft service modules.
+Previews or prepares ordered global imports and reports hidden commands (unreleased).
 
 ### [Find-DPModuleConflict](Find-DPModuleConflict.md)
 

@@ -16,7 +16,9 @@ post_date: 2026-05-06
 **After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
 
 1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
-2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`,
+   `Import-DPLibrary`, `Import-DPBaseProfile`, its unreleased replacement
+   `Import-DPModuleProfile` and any script that calls them.
 3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
 
 The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
@@ -197,7 +199,21 @@ Skip both commands for the [#343 workaround](https://github.com/SamErde/DLLPickl
 - `Import-DPLibrary` attempts to load the bundled dependencies. Add `-ShowLoaderExceptions -Verbose` for details. Check the rows before importing service modules.
 - `Import-DPBaseProfile` calls `Import-DPLibrary` itself. By default it then imports ExchangeOnlineManagement, MicrosoftTeams, Microsoft.Graph.Authentication and Az.Accounts in that order. **Version 2.4.0 can continue importing modules after a failed preload row.**
 
-**Breaking change on unreleased `main` for the next major version.** The profile stops before service imports on failed, empty or invalid preload results. Catch the terminating error and inspect the failed summary in `$_.TargetObject` for `DPBaseProfilePreloadFailed`. Setup exceptions pass through unchanged. To decide whether to accept partial results yourself, call `Import-DPLibrary` alone. Include `Runtime Provided` in success checks. It means an eligible runtime file was selected without an observed load.
+**Breaking change on unreleased `main` for the next major version.**
+[Import-DPModuleProfile](DLLPickle/Import-DPModuleProfile.md#description) replaces
+`Import-DPBaseProfile` without an alias. Preview with
+`Import-DPModuleProfile -WhatIf`. Execution imports globally, even from a module.
+The profile uses `-NoClobber` for PowerShell commands. Module code can still change
+the session. The profile stops if it detects a displaced command or unexpected PATH
+shadowing. Start a fresh process after failure. Inspect `CommandConflicts` on
+`ImportedWithConflicts` rows. Live compatibility remains unverified.
+
+The profile stops before service imports on failed, empty or invalid preload
+results. Catch the terminating error and inspect the failed summary in
+`$_.TargetObject` for `DPBaseProfilePreloadFailed`. Setup exceptions pass through
+unchanged. To decide whether to accept partial results yourself, call
+`Import-DPLibrary` alone. Include `Runtime Provided` in success checks. It means an
+eligible runtime file was selected without an observed load.
 
 Check every result before connecting. On an error or any `Failed` row, stop and start a new process before retrying. Removing modules won't reset the loaded assemblies.
 
@@ -294,7 +310,9 @@ if ($LASTEXITCODE -eq 0) {
 **After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
 
 1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
-2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`,
+   `Import-DPLibrary`, `Import-DPBaseProfile`, its unreleased replacement
+   `Import-DPModuleProfile` and any script that calls them.
 3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
 
 The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.

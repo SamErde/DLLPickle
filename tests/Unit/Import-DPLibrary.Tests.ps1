@@ -4,6 +4,8 @@
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Get-DPConfig.ps1')))
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Private', 'Resolve-DPDLLLoadOrder.ps1')))
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Private', 'Get-DPRuntimeProfile.ps1')))
+    . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Private', 'Get-DPPreloadPlan.ps1')))
+    . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Private', 'Invoke-DPPreload.ps1')))
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Import-DPLibrary.ps1')))
 }
 
@@ -219,8 +221,16 @@ if ($LASTEXITCODE -ne 0) {
 
 $ConsumerSourcePath = Join-Path -Path $ConsumerProjectRoot -ChildPath 'Consumer.cs'
 $ConsumerProjectPath = Join-Path -Path $ConsumerProjectRoot -ChildPath 'A.Synthetic.Consumer.csproj'
+$Marker = Join-Path $Payload.FixtureRoot 'initialized.txt'
+$env:DLLPICKLE_INITIALIZER_MARKER = $Marker
 $ConsumerSource = @"
 namespace $($Payload.FixtureId) {
+    public static class Initialization {
+        [System.Runtime.CompilerServices.ModuleInitializer]
+        public static void Initialize() {
+            System.IO.File.WriteAllText(System.Environment.GetEnvironmentVariable("DLLPICKLE_INITIALIZER_MARKER"), "ran");
+        }
+    }
     public static class Consumer {
         public static string GetValue() { return Dependency.GetValue(); }
     }
@@ -249,12 +259,68 @@ if ($LASTEXITCODE -ne 0) {
 . (Join-Path $Payload.RepoRoot 'src\DLLPickle\Public\Get-DPConfig.ps1')
 . (Join-Path $Payload.RepoRoot 'src\DLLPickle\Private\Resolve-DPDLLLoadOrder.ps1')
 . (Join-Path $Payload.RepoRoot 'src\DLLPickle\Private\Get-DPRuntimeProfile.ps1')
+. (Join-Path $Payload.RepoRoot 'src\DLLPickle\Private\Get-DPPreloadPlan.ps1')
+. (Join-Path $Payload.RepoRoot 'src\DLLPickle\Private\Invoke-DPPreload.ps1')
 . (Join-Path $Payload.RepoRoot 'src\DLLPickle\Public\Import-DPLibrary.ps1')
 function Get-DPConfig { [PSCustomObject]@{ SkipLibraries = @(); ShowLogo = $false } }
 function Invoke-DPConflictCheck {}
 $global:PSModuleRoot = $Payload.FixtureRoot
 
 $LocalAssemblyNames = @('A.Synthetic.Consumer', 'Z.Synthetic.Dependency')
+# Observe even short-lived contexts. CLR event callbacks may run outside a PowerShell runspace.
+Add-Type -TypeDefinition @"
+using System;
+using System.Threading;
+public static class ReferenceProbeObserver {
+    public static int Loads;
+    public static void Start() {
+        AppDomain.CurrentDomain.AssemblyLoad += (_, e) => {
+            var name = e.LoadedAssembly.GetName().Name;
+            if (name == "A.Synthetic.Consumer" || name == "Z.Synthetic.Dependency") {
+                Interlocked.Increment(ref Loads);
+            }
+        };
+    }
+}
+"@
+[ReferenceProbeObserver]::Start()
+$Preview = @(Import-DPLibrary -WhatIf -Verbose 4>&1)
+if ($Preview | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }) {
+    throw 'Preview produced a completed result.'
+}
+if (-not ($Preview.Message -match 'Read PE metadata for .*A.Synthetic.Consumer.dll')) {
+    throw 'The mandatory PEReader path did not inspect the real consumer.'
+}
+if ([ReferenceProbeObserver]::Loads -ne 0) { throw 'Preview loaded an assembly into a runtime context.' }
+if (Test-Path -LiteralPath $Marker) { throw 'Preview ran the consumer initializer.' }
+
+# Fault only the two reader boundaries in an isolated script scope. The actual
+# files remain valid and readable by the CLR. No production test switches.
+& {
+    $Resolver = Get-Content -Raw -LiteralPath (Join-Path $Payload.RepoRoot 'src/DLLPickle/Private/Resolve-DPDLLLoadOrder.ps1')
+    $Resolver = $Resolver.Replace('if ($PEReaderType -and $MetadataReaderProviderType)', 'if ($true)')
+    $Resolver = $Resolver.Replace('if ($MetadataLoadContextType)', 'if ($true)')
+    $Resolver = $Resolver.Replace('$AssemblyStream = [System.IO.File]::Open(', 'throw "PEReader unavailable"; $AssemblyStream = [System.IO.File]::Open(')
+    $Resolver = $Resolver.Replace('$ResolverPaths = [System.Collections.Generic.List[string]]::new()', 'throw "MetadataLoadContext unavailable"; $ResolverPaths = [System.Collections.Generic.List[string]]::new()')
+    . ([scriptblock]::Create($Resolver))
+    foreach ($Pass in 1, 2) {
+        $Trace = @(Import-DPLibrary -WhatIf -Verbose 4>&1)
+        if ([ReferenceProbeObserver]::Loads -ne 0 -or (Test-Path -LiteralPath $Marker)) {
+            throw 'Reader failure caused an execution-context load or initializer.'
+        }
+        foreach ($Diagnostic in 'PEReader metadata inspection failed', 'MetadataLoadContext reference discovery failed', 'Incomplete dependency information') {
+            if (@($Trace.Message -match $Diagnostic).Count -ne 2) { throw "Missing reader diagnostic: $Diagnostic" }
+        }
+        $Order = @(Resolve-DPDLLLoadOrder -DLLFiles @((Get-Item $DependencyPath), (Get-Item $ConsumerPath)))
+        if (($Order.Name -join ',') -ne 'A.Synthetic.Consumer.dll,Z.Synthetic.Dependency.dll') {
+            throw 'Expected deterministic order without discovered edges.'
+        }
+    }
+}
+if ([ReferenceProbeObserver]::Loads -ne 0 -or (Test-Path -LiteralPath $Marker)) {
+    throw 'Ordering valid candidates activated the consumer.'
+}
+
 $DiscoveredReferences = @(Get-DPDLLReferenceName -Path $ConsumerPath -LocalAssemblyNames $LocalAssemblyNames)
 if ($DiscoveredReferences -notcontains 'Z.Synthetic.Dependency') {
     throw "Synthetic consumer did not advertise its dependency edge: $($DiscoveredReferences -join ', ')"
@@ -278,6 +344,9 @@ if ($OrderedDlls[0].Name -ne 'Z.Synthetic.Dependency.dll' -or $OrderedDlls[1].Na
 }
 
 $Result = @(Import-DPLibrary -SuppressLogo -WarningAction SilentlyContinue)
+if (($Result.AssemblyName -join ',') -cne 'Z.Synthetic.Dependency,A.Synthetic.Consumer' -or [ReferenceProbeObserver]::Loads -ne 2) {
+    throw 'Unexpected identity, order or runtime load count.'
+}
 if ($Result.Count -ne 2 -or @($Result | Where-Object Status -eq 'Failed').Count -gt 0) {
     throw "Synthetic dependency import failed: $($Result | ConvertTo-Json -Compress)"
 }
@@ -293,6 +362,7 @@ $ConsumerType = $ConsumerAssembly.GetType("$($Payload.FixtureId).Consumer", $tru
 if ($ConsumerType.GetMethod('GetValue').Invoke($null, @()) -ne 'resolved') {
     throw 'Synthetic consumer did not resolve its dependency.'
 }
+if (-not (Test-Path -LiteralPath $Marker)) { throw 'The initializer sentinel failed its positive control.' }
 'SYNTHETIC_DEPENDENCY_OK'
 '@.Replace('__PAYLOAD__', $PayloadBase64)
             $ChildScriptPath = Join-Path -Path $TestDrive -ChildPath 'Invoke-SyntheticDependencyTest.ps1'
@@ -312,6 +382,7 @@ if ($ConsumerType.GetMethod('GetValue').Invoke($null, @()) -ne 'resolved') {
             $ResolverSource = Get-Content -LiteralPath (Join-Path $RepoRoot 'src\DLLPickle\Private\Resolve-DPDLLLoadOrder.ps1') -Raw
 
             $ResolverSource | Should -Match ([regex]::Escape('System.Reflection.PortableExecutable.PEReader'))
+            $ResolverSource | Should -Not -Match 'DLLPickle.ReferenceProbe|AssemblyLoadContext\]::new'
             $ResolverSource | Should -Not -Match ([regex]::Escape('[System.GC]::Collect()'))
             $ResolverSource | Should -Not -Match ([regex]::Escape('[System.GC]::WaitForPendingFinalizers()'))
         }

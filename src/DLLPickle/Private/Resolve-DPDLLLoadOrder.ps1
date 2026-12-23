@@ -16,7 +16,64 @@
     $DirectoryPath = Split-Path -Path $Path -Parent
     $References = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
-    # Prefer MetadataLoadContext when available to inspect references without runtime load side effects.
+    # Read PE references directly. Never load a candidate into an execution context.
+    $PEReaderType = [type]::GetType('System.Reflection.PortableExecutable.PEReader, System.Reflection.Metadata', $false)
+    $MetadataReaderProviderType = [type]::GetType('System.Reflection.Metadata.MetadataReaderProvider, System.Reflection.Metadata', $false)
+    if ($PEReaderType -and $MetadataReaderProviderType) {
+        try {
+            $AssemblyStream = [System.IO.File]::Open(
+                $Path,
+                [System.IO.FileMode]::Open,
+                [System.IO.FileAccess]::Read,
+                [System.IO.FileShare]::ReadWrite
+            )
+
+            try {
+                $PEReader = [System.Reflection.PortableExecutable.PEReader]::new(
+                    $AssemblyStream,
+                    [System.Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen
+                )
+
+                try {
+                    if (-not $PEReader.HasMetadata) {
+                        throw 'No managed assembly metadata.'
+                    }
+
+                    $MetadataReaderProvider = [System.Reflection.Metadata.MetadataReaderProvider]::FromMetadataImage(
+                        $PEReader.GetMetadata().GetContent()
+                    )
+
+                    try {
+                        $MetadataReader = $MetadataReaderProvider.GetMetadataReader()
+                        if (-not $MetadataReader.IsAssembly) {
+                            throw 'No managed assembly metadata.'
+                        }
+
+                        foreach ($ReferenceHandle in $MetadataReader.AssemblyReferences) {
+                            $AssemblyReference = $MetadataReader.GetAssemblyReference($ReferenceHandle)
+                            $ReferenceName = $MetadataReader.GetString($AssemblyReference.Name)
+                            if ($LocalAssemblyLookup.Contains($ReferenceName)) {
+                                [void]$References.Add($ReferenceName)
+                            }
+                        }
+                    } finally {
+                        $MetadataReaderProvider.Dispose()
+                    }
+                } finally {
+                    $PEReader.Dispose()
+                }
+            } finally {
+                $AssemblyStream.Dispose()
+            }
+
+            Write-Verbose "Read PE metadata for '$Path'."
+            return @($References)
+        } catch {
+            Write-Verbose "PEReader metadata inspection failed for '$Path'. Trying MetadataLoadContext."
+        }
+    }
+
+    # A second metadata reader can still recover edges when PEReader fails.
     $MetadataLoadContextType = [type]::GetType('System.Reflection.MetadataLoadContext, System.Reflection.MetadataLoadContext', $false)
     if ($MetadataLoadContextType) {
         try {
@@ -50,86 +107,11 @@
 
             return @($References)
         } catch {
-            Write-Verbose "MetadataLoadContext reference discovery failed for '$Path'. Continuing without discovered dependency edges for this assembly."
+            Write-Verbose "MetadataLoadContext reference discovery failed for '$Path'. No other metadata reader is available."
         }
     }
 
-    # Fallback: inspect PE metadata directly without loading the assembly into a runtime context.
-    $PEReaderType = [type]::GetType('System.Reflection.PortableExecutable.PEReader, System.Reflection.Metadata', $false)
-    $MetadataReaderProviderType = [type]::GetType('System.Reflection.Metadata.MetadataReaderProvider, System.Reflection.Metadata', $false)
-    if ($PEReaderType -and $MetadataReaderProviderType) {
-        try {
-            $AssemblyStream = [System.IO.File]::Open(
-                $Path,
-                [System.IO.FileMode]::Open,
-                [System.IO.FileAccess]::Read,
-                [System.IO.FileShare]::ReadWrite
-            )
-
-            try {
-                $PEReader = [System.Reflection.PortableExecutable.PEReader]::new(
-                    $AssemblyStream,
-                    [System.Reflection.PortableExecutable.PEStreamOptions]::LeaveOpen
-                )
-
-                try {
-                    if (-not $PEReader.HasMetadata) {
-                        return @()
-                    }
-
-                    $MetadataReaderProvider = [System.Reflection.Metadata.MetadataReaderProvider]::FromMetadataImage(
-                        $PEReader.GetMetadata().GetContent()
-                    )
-
-                    try {
-                        $MetadataReader = $MetadataReaderProvider.GetMetadataReader()
-                        if (-not $MetadataReader.IsAssembly) {
-                            return @()
-                        }
-
-                        foreach ($ReferenceHandle in $MetadataReader.AssemblyReferences) {
-                            $AssemblyReference = $MetadataReader.GetAssemblyReference($ReferenceHandle)
-                            $ReferenceName = $MetadataReader.GetString($AssemblyReference.Name)
-                            if ($LocalAssemblyLookup.Contains($ReferenceName)) {
-                                [void]$References.Add($ReferenceName)
-                            }
-                        }
-                    } finally {
-                        $MetadataReaderProvider.Dispose()
-                    }
-                } finally {
-                    $PEReader.Dispose()
-                }
-            } finally {
-                $AssemblyStream.Dispose()
-            }
-
-            return @($References)
-        } catch {
-            Write-Verbose "PEReader metadata inspection failed for '$Path'. Continuing without discovered dependency edges for this assembly."
-        }
-    }
-
-    # Last resort: inspect the assembly in a collectible ALC. This can still trigger load-time
-    # behavior, so keep it behind the metadata-only paths above and unload immediately afterward.
-    try {
-        $InspectionContext = [System.Runtime.Loader.AssemblyLoadContext]::new('DLLPickle.ReferenceProbe', $true)
-        try {
-            $Assembly = $InspectionContext.LoadFromAssemblyPath($Path)
-            foreach ($Reference in $Assembly.GetReferencedAssemblies()) {
-                if ($LocalAssemblyLookup.Contains($Reference.Name)) {
-                    [void]$References.Add($Reference.Name)
-                }
-            }
-        } finally {
-            $InspectionContext.Unload()
-        }
-
-        return @($References)
-    } catch {
-        Write-Verbose "Collectible AssemblyLoadContext reference discovery failed for '$Path'. Continuing without discovered dependency edges for this assembly."
-    }
-
+    Write-Verbose "Incomplete dependency information for '$Path'. Ordering uses only known edges."
     return @()
 }
 

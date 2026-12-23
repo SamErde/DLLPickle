@@ -154,21 +154,26 @@ preload is unnecessary on the supported .NET runtimes.
 > stack would have to be preloaded again, net48-only. The maintainer-facing
 > re-introduction checklist lives in [Architecture.md](Architecture.md) §10.
 
-## Validated Base Profile
+## Module profile on unreleased main
 
-The validated base profile for a single interactive session is:
+The next major version keeps this default import order. Live compatibility remains unverified.
 
 1. `ExchangeOnlineManagement`
 1. `MicrosoftTeams`
 1. `Microsoft.Graph.Authentication`
 1. `Az.Accounts`
 
-Use `Import-DPBaseProfile` to run `Import-DPLibrary` and import those modules in
-that order. If `Az.Accounts` is imported first, it can load an older Azure
+Preview the operation with `Import-DPModuleProfile -WhatIf`. The profile shares the
+standalone preload plan and imports each module globally with `-NoClobber`.
+Module code can change commands, and imports can hide executables on PATH.
+The profile stops on detected displacement without rolling back the import. An
+`ImportedWithConflicts` row lists hidden exports in `CommandConflicts`.
+Check the winners with `Get-Command -ListImported`. If `Az.Accounts` is imported
+first, it can load an older Azure
 identity stack before Microsoft Graph and recreate
 the `UserProvidedTokenCredential.GetTokenAsync` type identity failure.
 
-`Import-DPBaseProfile` intentionally does not authenticate to any service. It
+`Import-DPModuleProfile` intentionally does not authenticate to any service. It
 only prepares the process and imports modules so connection commands such as
 `Connect-ExchangeOnline`, `Connect-MicrosoftTeams`, `Connect-MgGraph`, and
 `Connect-AzAccount` can run afterward using credentials and tenant choices from
@@ -204,12 +209,13 @@ if (!$rows.Count -or $rows.Status -contains 'Failed') {
 
 For ordered service imports on unreleased `main`, use the profile instead. It terminates
 before importing services when preload fails or returns no usable rows. Gallery 2.4.0
-can continue after failed rows. See [profile error handling](DLLPickle/Import-DPBaseProfile.md#description).
+can continue after failed rows. See
+[profile error handling](DLLPickle/Import-DPModuleProfile.md#description).
 Retry in a fresh process because loaded assemblies and native search path changes can remain.
 
 ```powershell
 Import-Module DLLPickle
-Import-DPBaseProfile
+Import-DPModuleProfile
 ```
 
 For diagnostics:
@@ -247,7 +253,18 @@ and `ExchangeOnlineManagement` 3.9.2 needed 7.22.0. Both targeted the default
 
 For those versions, **DLLPickle cannot fix the upstream incompatibility by preloading**
 (preloading either version breaks the other module), which is why the OData assemblies are
-classified `block`. On unreleased main, `Import-DPLibrary` checks at the end of preload and `Import-DPBaseProfile` checks after successful imports. Automatic warnings share one attempt per ID until reload. After later imports, run `Find-DPModuleConflict` or, on Gallery 2.4.0, `Test-DPLibraryConflict -Verbose`. A name match alone cannot diagnose the failure.
+classified `block`. On unreleased main, run `Import-DPLibrary -WhatIf -Verbose` to see planned native
+PATH additions and DLL loads, exclusions and runtime provision. `-Confirm` prompts
+once. Preview and refusal return no rows and do not load candidates or consume
+warnings. DLLPickle initialization can already have checked for updates.
+Reference inspection uses metadata only. When metadata cannot be read, verbose
+output identifies incomplete edges and ordering uses the remaining information.
+
+On unreleased main, `Import-DPLibrary` checks at the end of preload and
+`Import-DPModuleProfile` checks after successful imports. Automatic warnings share
+one attempt per ID until reload. After later imports, run `Find-DPModuleConflict`
+or, on Gallery 2.4.0, `Test-DPLibraryConflict -Verbose`. A name match alone cannot
+diagnose the failure.
 
 **Workaround:** use the two modules in **separate PowerShell processes** — for example, run `Get-EXO*`
 work in one `pwsh` (or a `Start-Job` background job) and `Az.Storage` work in another. A separate

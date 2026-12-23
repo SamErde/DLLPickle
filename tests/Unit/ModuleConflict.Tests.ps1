@@ -36,10 +36,15 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
         # Bind every case to the fixture even when the caller preloaded DLLPickle.
         $Fixture = Import-Module $Manifest -Scope Local -PassThru
         $Fixture.ModuleBase | Should -BeExactly $Root
-        foreach ($CommandName in 'Find-DPModuleConflict', 'Test-DPLibraryConflict', 'Import-DPLibrary', 'Import-DPBaseProfile') {
+        foreach ($CommandName in 'Find-DPModuleConflict', 'Test-DPLibraryConflict', 'Import-DPLibrary', 'Import-DPModuleProfile') {
             $Command = Get-Command -Name $CommandName -ListImported
             [object]::ReferenceEquals($Command.Module, $Fixture) | Should -BeTrue -Because "$CommandName must come from the test fixture"
         }
+    }
+
+    It 'exports the module profile directly without the retired name' {
+        $Fixture.ExportedCommands.Keys | Should -Contain 'Import-DPModuleProfile'
+        $Fixture.ExportedCommands.Keys | Should -Not -Contain 'Import-DPBaseProfile'
     }
 
     It 'returns the matching rule with custom fields and no warning by default' {
@@ -121,6 +126,23 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
         }
     }
 
+    It 'uses the bundle beside the combined module when planning a profile' {
+        $Bin = New-Item -Path "$Combined/bin/net$([Environment]::Version.Major).0" -ItemType Directory -Force
+        Copy-Item "$Root/SupportedRuntimeProfiles.json" $Combined
+        Copy-Item ([PSObject].Assembly.Location) "$Bin/Fixture.dll"
+        Set-Content "$Combined/KnownConflicts.json" '[]'
+        Import-Module "$Combined/RankNineFixture.psd1" -Force -Scope Local
+        try {
+            $Rows = @(Import-DPModuleProfile -ModuleName "$TestDrive/RankNine.C.psm1" -SuppressLogo)
+            $Rows.Status | Should -Be @('Succeeded', 'Imported')
+            $Rows[0].PreloadResults[0].Path | Should -Be (Join-Path $Bin Fixture.dll)
+        } finally {
+            Get-Module RankNine.C -All | Where-Object ModuleBase -EQ $TestDrive | Remove-Module -Force
+            Get-Module RankNineFixture | Remove-Module -Force
+            Import-Module $Manifest -Force -Scope Local
+        }
+    }
+
     It 'distinguishes unavailable, blank and malformed paths from a valid empty catalog' {
         $Bad = Join-Path $TestDrive bad.json
         Set-Content $Bad '{'
@@ -152,6 +174,8 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             $View | Should -Match '882\s+RankNine.A, RankNine.B\s+Synthetic.Core\s+Separate processes'
             $View | Should -Match 'RankNine.B, RankNine.A\s+Restart app'
             $View | Should -Match '(?m)^\s*RankNine.A, RankNine.B *\r?$'
+            (Get-Help Import-DPModuleProfile -Full | Out-String -Width 220) | Should -Match 'ImportedWithConflicts'
+            (Get-Help Import-DPLibrary -Full | Out-String -Width 220) | Should -Match 'refusal consumes automatic warnings'
             (Get-Help Find-DPModuleConflict -Parameter Warn).Description.Text | Should -Match 'warning'
             (Get-Help Test-DPLibraryConflict).Synopsis | Should -Match 'deprecated'
         }
@@ -167,7 +191,11 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             Copy-Item -LiteralPath ([PSObject].Assembly.Location) -Destination "$Bin/Fixture.dll"
             $Next = '{"id":"ac","modules":["RankNine.A","RankNine.C"]}'
             $Last = '{"id":"bc","modules":["RankNine.B","RankNine.C"]}'
-            $ModuleC = "$TestDrive/RankNine.C.psm1"
+            $ModuleC = Join-Path $TestDrive RankNine.C.psm1
+        }
+
+        AfterEach {
+            Get-Module RankNine.C -All | Where-Object Path -EQ $ModuleC | Remove-Module -Force
         }
 
         BeforeEach {
@@ -183,11 +211,11 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             $Preload.Count | Should -Be 1
             $First.Count | Should -Be 1
             $First[0].Message | Should -Match 'ranknine.b'
-            $Rows = @(Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable After)
+            $Rows = @(Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable After)
             $Rows.Kind | Should -Be @('DependencyPreload', 'Module')
             $After.Count | Should -Be 1
             $After[0].Message | Should -Match 'RankNine.C'
-            Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable Repeat | Out-Null
+            Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable Repeat | Out-Null
             $Repeat.Count | Should -Be 0
             # Scope after profile return is separate from warning history. Keep only the original pair.
             Set-Content $Catalog "[$Pair]"
@@ -202,12 +230,12 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
 
         It 'attempts both simultaneous matches once even under WarningAction Stop' {
             Set-Content $Catalog "[$Next,$Last]"
-            $Rows = @(Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -WarningAction Stop -WarningVariable Warnings)
+            $Rows = @(Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -WarningAction Stop -WarningVariable Warnings)
             $Rows.Kind | Should -Be @('DependencyPreload', 'Module')
             $Warnings.Count | Should -Be 2
             $Warnings[0].Message | Should -Match 'RankNine.A'
             $Warnings[1].Message | Should -Match 'RankNine.B'
-            Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable Again | Out-Null
+            Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -WarningAction SilentlyContinue -WarningVariable Again | Out-Null
             $Again.Count | Should -Be 0
         }
 
@@ -216,7 +244,7 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             $Rows = [Collections.Generic.List[object]]::new()
             $Missing = "$TestDrive/RankNine.Missing.psm1"
             try {
-                Import-DPBaseProfile -ModuleName $ModuleC, $Missing -SuppressLogo -WarningVariable Warnings -WarningAction Stop |
+                Import-DPModuleProfile -ModuleName $ModuleC, $Missing -SuppressLogo -WarningVariable Warnings -WarningAction Stop |
                     ForEach-Object { $Rows.Add($_) }
             } catch {
                 $Failure = $_
@@ -224,7 +252,7 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
             $Failure.FullyQualifiedErrorId | Should -BeLike 'DPBaseProfileModuleImportFailed*'
             $Failure.TargetObject | Should -BeExactly $Missing
             $Failure.Exception.Data['DLLPickle.FailedResult'].Name | Should -Be $Missing
-            $Rows.Status | Should -Be @('Imported', 'Imported', 'Failed')
+            $Rows.Status | Should -Be @('Succeeded', 'Imported', 'Failed')
             $Warnings.Count | Should -Be 0
         }
 
@@ -245,7 +273,7 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
                 { & $Call @Options -ErrorAction Stop } | Should -Throw '*KnownConflicts.json*'
             }
 
-            $Streams = @(Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -Verbose -ErrorAction Stop -WarningAction Stop -WarningVariable Warnings 4>&1)
+            $Streams = @(Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -Verbose -ErrorAction Stop -WarningAction Stop -WarningVariable Warnings 4>&1)
             $Warnings.Count | Should -Be 0
             @($Streams | Where-Object { $_ -is [Management.Automation.VerboseRecord] -and $_.Message -match 'Conflict check skipped' }).Count | Should -Be 2
             ($Streams | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }).Kind | Should -Be @('DependencyPreload', 'Module')
@@ -253,7 +281,7 @@ Describe 'Loaded module conflict inspection' -Tag Unit {
 
         It 'keeps catalog failure verbose-only for both import commands' {
             Set-Content $Catalog '{'
-            $Streams = @(Import-DPBaseProfile -ModuleName $ModuleC -SuppressLogo -Verbose -ErrorAction Stop -WarningAction Stop 4>&1)
+            $Streams = @(Import-DPModuleProfile -ModuleName $ModuleC -SuppressLogo -Verbose -ErrorAction Stop -WarningAction Stop 4>&1)
             @($Streams | Where-Object { $_ -is [Management.Automation.VerboseRecord] -and $_.Message -match 'Conflict check skipped' }).Count | Should -Be 2
             ($Streams | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }).Kind | Should -Be @('DependencyPreload', 'Module')
         }
