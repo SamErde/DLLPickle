@@ -20,12 +20,25 @@ users, authorize tenant operations, or implement token storage or cryptography;
 those responsibilities belong to the consuming modules and Microsoft libraries.
 DLL Pickle remains responsible for how it selects, uses, and packages them.
 
-The per-user configuration is preferences, not an authorization boundary.
-`Get-DPConfig` validates recognized setting types before applying them; a read or
-validation failure reports `DPConfigReadFailed` and uses the complete default
-configuration unless the caller requests terminating errors. In particular, the
-default skip list is empty. Validation does not authenticate the configuration or
-make a writable module installation trustworthy. Use trusted installation sources
+Per-user preferences do not control authorization. Before preload, run
+`Get-DPConfig -ErrorAction Stop | ConvertTo-Json` and verify both flags and every
+skipped filename. Use `Set-DPConfig` with booleans and an array of DLL filenames.
+
+- **Gallery and GitHub 2.4.0** convert parsed values. A quoted `"false"` can
+  enable a flag. A scalar filename and a valid one-element `SkipLibraries`
+  array both return a string and can exclude that DLL without an error.
+  `-ErrorAction Stop` cannot detect these conversions.
+- **Unreleased main** validates recognized settings. A scalar filename or
+  quoted boolean invalidates the whole configuration. A valid one-element
+  array stays an array.
+
+In both versions, file read and JSON parse errors cause `Get-DPConfig` to report
+`DPConfigReadFailed`. Main also reports this error for validation failures.
+Continuing returns the complete defaults with both flags enabled and no
+exclusions. `-ErrorAction Stop` stops the command before it returns defaults.
+
+Validation does not authenticate the configuration or make a writable module
+installation trustworthy. Use trusted installation sources
 and protect the module and user configuration with the operating system's access
 controls. DLL Pickle does not sandbox assemblies or guarantee that conflicting
 service modules can safely share a process.

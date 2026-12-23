@@ -12,64 +12,80 @@ A PowerShell module that helps you get un-stuck from dependency version conflict
 <!-- markdownlint-disable MD033 -->
 <img src="https://raw.githubusercontent.com/SamErde/DLLPickle/main/assets/dllpickle.png" alt="A stressed pickle trying to explain the problem in their code to a rubber duck." width="400" />
 
-## Description
+## Getting started
 
-Numerous PowerShell modules include a dependency on the Microsoft Authentication Library (MSAL) for authenticating to Microsoft's online services. The latest version of the MSAL (<!--Version-->4.79.1<!--/Version-->) is actively maintained in **[AzureAD/microsoft-authentication-library-for-dotnet](https://github.com/AzureAD/microsoft-authentication-library-for-dotnet)**. However, modules that depend on the MSAL libraries (such as **Microsoft.Identity.Client.dll**) all update their releases with different versions of MSAL on different schedules. This results in version conflicts that break authentication flows whenever you try to use multiple modules in one session. Examples of modules that can be affected by this include:
+**After preload, Graph connects but `Connect-ExchangeOnline` fails with `0x80131040` for `Microsoft.Identity.Client`?** On Windows with DLLPickle 2.4.0, Microsoft.Graph.Authentication 2.41.2 and ExchangeOnlineManagement 3.11.1, try the [#343 workaround](https://github.com/SamErde/DLLPickle/issues/343#issuecomment-7922670409).
 
-- Az.Accounts
-- ExchangeOnlineManagement
-- Microsoft.Graph.Authentication
-- MicrosoftTeams
-- MSAL.PS
-- Maester
+1. Start a new process with `pwsh -NoProfile`, even if you already removed the modules.
+2. Skip DLLPickle entirely in that process, including `Import-Module DLLPickle`, `Import-DPLibrary`, `Import-DPBaseProfile` and any script that calls them.
+3. In that same process, run `Connect-MgGraph` and then `Connect-ExchangeOnline` with your usual parameters.
 
-...and many more.
+The reporter connected to both services this way. The Windows checks covered assembly loading only. We haven't independently verified live sign-in or a fixed release. Keep any inspection in a different process.
 
-You can manually attempt to work around this by checking which version of the conflicting DLLs are used by each of your PowerShell modules and then _connect first_ to whichever service module uses the newest version of the DLL.
+| What you see | What to do next |
+| --- | --- |
+| `WithBroker` method missing | Compare the Graph and Exchange versions and import order with [#156](https://github.com/SamErde/DLLPickle/issues/156#issuecomment-4180311015). This was an earlier broker error. |
+| `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
+| Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
 
-This works because of the "first one wins" rule and because the MSAL is designed to be backwards compatible.
+### Install Gallery 2.4.0
 
-DLL Pickle handles this for you by automatically releasing a new version of DLL Pickle whenever a new release of the MSAL is found. As long as you keep the DLL Pickle module up to date and load it first in your PowerShell profile (or manually load it first in your session), then all other PowerShell modules should be able to use this new MSAL that is loaded by DLL Pickle.
-
-For more information about how this works, [read here](https://raw.githubusercontent.com/SamErde/DLLPickle/main/docs/Deep-Dive.md).
-
-## Getting Started
-
-### Prerequisites
-
-PowerShell 7.4 or later on Linux, macOS, or Windows for the automated preload
-(`Import-DPLibrary`). The inspection helpers — for diagnosing conflicts and
-guiding a manual fix, including across Windows PowerShell 5.1 module installs —
-are cross-edition. See the [Deep Dive](Deep-Dive.md) and
-[Architecture](Architecture.md) for the full platform-support contract.
-
-### Installation
+Use PowerShell Core 7.4 or later. [Version 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) includes only `bin/net8.0`, even when run on a newer host.
 
 ```powershell
-Install-PSResource -Name DLLPickle
+Install-PSResource -Name DLLPickle -Version 2.4.0 -Scope CurrentUser
 ```
 
-Or, if you use traditional PowerShellGet:
+### Inspect installed copies
+
+Start a separate `pwsh -NoProfile` process on PowerShell Core 7.4 or later. Import can check for updates. With Gallery 2.4.0 installed, substitute your module names below. Stop if import fails.
 
 ```powershell
-Install-Module DLLPickle -Scope CurrentUser
+Import-Module DLLPickle -RequiredVersion 2.4.0 -ErrorAction Stop
+$names = 'Microsoft.Graph.Authentication', 'ExchangeOnlineManagement'
+'Available copies'
+Get-Module -ListAvailable -Name $names | Format-List Name, Version, Path
+'Estimated import candidates'
+Get-ModuleImportCandidate -Name $names | Format-List Name, Version, Scope, Path, ModuleBase
 ```
 
-### Using DLL Pickle
+**In 2.4.0, stop if any name lacks a candidate with a valid module folder.** Check `$env:PSModulePath` and the installed folders. Mixing found and missing modules in the next command can search your current directory and report an unrelated DLL. Pass the confirmed names together in an array to avoid duplicate or incomplete pipeline results.
 
-The easiest way to benefit from DLL Pickle is to import the module in your PowerShell profile before any other module or assembly is loaded. Just add the line `Import-Module DLLPickle` to your profile, save it, and start a new instance of PowerShell.
-
-Alternatively, if you are starting work in a new PowerShell session in which you know you will be authenticating to multiple online services, run this at the beginning of your session:
+Once you've confirmed every candidate, compare the packaged files in the same inspection process.
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Get-ModulesWithVersionSortedIdentityClient -Name $names -Verbose |
+    Format-List Name, ModuleVersion, ModuleBase, DLLVersion
 ```
 
-Additional command reference:
+`ModuleVersion` identifies the module. `DLLVersion` is the file version of a packaged `Microsoft.Identity.Client.dll` (MSAL). When several copies exist, 2.4.0 can select 6.9 ahead of 6.10. Check the files under `ModuleBase`. A command may use a private copy. The order cannot establish which DLL loads, a safe import order or whether sign-in will work.
 
-- [Module reference landing page](DLLPickle.md)
-- [Detailed cmdlet help pages](DLLPickle/DLLPickle.md)
+**Unreleased main** selects the highest available module version in the first eligible search root. Custom roots can show `Unknown` scope.
+An array or objects piped by `Name` produce one row per matching candidate with its highest usable numeric file version.
+For a missing row, check errors for unresolved names or unusable versions. Use `-Verbose` to see missing files and files skipped for unusable versions.
+Use `-ErrorAction Stop` if you need to stop at the first error.
+
+Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. `Test-DPLibraryConflict` checks loaded names against a list that covers only #174. An empty result can mean missing rules and cannot rule out #343.
+
+[Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main` it stops before service imports. See the [next major version migration guidance](DLLPickle/Import-DPBaseProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
+
+### Development builds
+
+Unreleased `main` matches the exact PowerShell minor and CLR major (7.4/8, 7.5/9, 7.6/10). Preload rejects mismatches and undeclared lines including 7.7. The proposed 3.0.0 changes still require qualification and release approval. Loader mappings and CI pins alone cannot establish current Microsoft support.
+
+## Documentation
+
+- [Getting started](index.md#getting-started)
+- [Troubleshooting and recovery](Troubleshooting.md)
+- [Command reference](DLLPickle.md)
+- [Deep Dive](Deep-Dive.md)
+- [Architecture and release procedure](Architecture.md)
+- [Dependency policy](DEPENDENCIES.md)
+- [Development profiles and lifecycle snapshot](generated/Support-Matrix.md)
+- [Compatibility evidence](generated/Compatibility-Evidence.md)
+- [Changelog](https://github.com/SamErde/DLLPickle/blob/main/CHANGELOG.md)
+- [Contributing](https://github.com/SamErde/DLLPickle/blob/main/.github/CONTRIBUTING.md)
+- [Security policy](https://github.com/SamErde/DLLPickle/blob/main/SECURITY.md)
 
 ## Tracked Libraries
 

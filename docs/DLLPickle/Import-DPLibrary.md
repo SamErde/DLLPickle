@@ -25,47 +25,59 @@ Import-DPLibrary [-ShowLoaderExceptions] [-SuppressLogo] [<CommonParameters>]
 
 ## DESCRIPTION
 
-Import all DLL files from the module's supported target framework moniker (TFM) directory.
-DLLs are loaded from:
+**Correction to `Get-Help Import-DPLibrary -Full` in Gallery and GitHub
+2.4.0.** Despite the help text, preload does not fetch
+the latest dependencies or guarantee backward compatibility or freedom from
+version conflicts. It attempts only eligible files in the local bundle.
 
-- PowerShell Core Edition: bin/net8.0/
+Importing DLLPickle exposes commands on PowerShell Core 7.4 or later and
+can check for a newer DLLPickle package. Preload is a separate step. Run
+`Import-DPLibrary` in a fresh process before importing service modules.
 
-The latest versions of all dependencies are automatically imported, providing
-backwards compatibility and avoiding version conflicts.
+Gallery and GitHub 2.4.0 use only `bin/net8.0`. Unreleased `main` selects `net8.0`,
+`net9.0` or `net10.0` for PowerShell 7.4 / CLR 8, 7.5 / CLR 9 or 7.6 / CLR 10
+respectively. It rejects mismatches and unknown lines including 7.7. See
+[recovery steps](../Troubleshooting.md) before reinstalling.
 
-Import-DPLibrary uses dependency-graph-based load ordering and retry logic to
-reduce transient assembly load failures. This approach derives dependency-first
-ordering from local assembly metadata and appends unresolved graph nodes
-deterministically in alphabetical order.
+On unreleased main, a configuration read or validation failure stops preload
+before loading any libraries. See [configuration recovery](../Troubleshooting.md#configuration-recovery).
 
-If an assembly still fails due to unresolved transitive dependencies or platform limitations,
-Import-DPLibrary retries the failed assembly set and returns detailed diagnostics for
-assemblies that remain unresolved.
+The loader excludes native runtime files and configured `SkipLibraries`
+from the managed DLL list. Main also filters files designated as host-provided
+for the platform. Skipped files have no result row. The loader orders files
+by local dependency metadata, appends unresolved entries alphabetically and
+allows five total attempts for type load failures. If `SkipLibraries` excludes
+every eligible file, adjust the setting before retrying.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
 ```powershell
-Import-DPLibrary
+Get-DPConfig -ErrorAction Stop | ConvertTo-Json
 ```
 
-Imports all dependency DLLs from the appropriate TFM directory.
+Check the effective preferences first. Stop if you see an unexpected
+exclusion or a configuration error.
 
 ### EXAMPLE 2
 
 ```powershell
-Import-DPLibrary -ShowLoaderExceptions
+$results = @(Import-DPLibrary -SuppressLogo -ShowLoaderExceptions -ErrorAction Stop)
+$results | Select-Object DLLName, AssemblyVersion, Status, Error
 ```
 
-Imports DLLs and displays detailed diagnostic information for any failures.
+Inspect the rows before importing service modules. A missing bundle or
+excluding every DLL can cause an error before any rows appear. Even with
+`-ErrorAction Stop`, a load failure can appear as a `Failed` row. Stop and
+investigate errors, failed rows or missing expected results.
 
 ## PARAMETERS
 
 ### -ShowLoaderExceptions
 
-Display detailed loader exception information when an assembly fails to load.
-This is useful for diagnosing why specific types within an assembly cannot be loaded.
+Show additional loader exception details when available. Use `-Verbose`
+to see initial retry diagnostics.
 
 ```yaml
 Type: System.Management.Automation.SwitchParameter
@@ -120,13 +132,30 @@ None. You cannot pipe objects to this cmdlet.
 
 ### System.Management.Automation.PSCustomObject
 
-Returns information about each imported DLL including:
+Preload result rows include the following fields.
 
 - DLLName: The name of the DLL file
 - AssemblyName: The assembly name
-- AssemblyVersion: The version of the assembly
-- Status: Import status (Imported, Already Loaded, or Failed)
-- Error: Error message if the import failed
+- AssemblyVersion: The reported assembly version, which can be null on failure
+- Status: See the outcomes below
+- Error: Failure message, if any
+
+On unreleased `main`, `Path` is the selected bundle file. The loaded assembly may
+come from another location. `LoadContext` reports the observed default context.
+`AttemptCount` counts explicit loader calls. Inspect `ErrorId` and `LoaderExceptions`
+on failed rows even when you omit `-ShowLoaderExceptions`.
+
+| Status | Meaning on unreleased main |
+| --- | --- |
+| Already Loaded | A compatible assembly was in the default context at entry. |
+| Imported | It appeared there during this call. An indirect load can have zero attempts. |
+| Runtime Provided | DLLPickle selected a compatible runtime file without observing a load. |
+| Failed | Preload failed for this file. Inspect the error and loader exceptions. |
+
+For the next major version, add `Runtime Provided` to any list of accepted statuses.
+Gallery 2.4.0 can report this case as `Already Loaded`. A successful result cannot
+guarantee usable types or prevent a later conflict. See [profile errors](Import-DPBaseProfile.md#description)
+for the separate behavior of ordered service imports. Retry in a new process.
 
 ## NOTES
 
@@ -136,8 +165,8 @@ dependency resolution details.
 Keep DLLPickle updated so dependency ordering and local assembly resolution
 improvements are available.
 
-If a specific optional assembly is still incompatible in your environment, add
-it to `SkipLibraries` with `Set-DPConfig`.
+`SkipLibraries` applies only to bundled files during preload. It cannot remove
+a loaded assembly or control other modules. See [Troubleshooting](../Troubleshooting.md).
 
 ## RELATED LINKS
 

@@ -32,7 +32,7 @@ Find DLL files in module paths, filtered by product metadata.
 
 ### [Get-ModuleImportCandidate](DLLPickle/Get-ModuleImportCandidate.md)
 
-Reports the version, path, and scope that would be imported for a given module name.
+Estimates the import candidate for a given module name.
 
 ### [Get-ModulesWithDependency](DLLPickle/Get-ModulesWithDependency.md)
 

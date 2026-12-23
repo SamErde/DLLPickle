@@ -1,9 +1,20 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPConfigPath.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigContent.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Write-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Set-DPConfig.ps1')))
 }
 
 Describe 'Set-DPConfig' -Tag 'Unit' {
+    BeforeEach {
+        $PreferenceDir = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        $null = [IO.Directory]::CreateDirectory($PreferenceDir)
+        Mock Join-Path { $PreferenceDir } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
+    }
+
     Context 'Parameter metadata' {
         It 'Exposes expected parameters' {
             $Command = Get-Command -Name Set-DPConfig
@@ -26,8 +37,8 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
     Context 'When no configuration file exists' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $false }
-            Mock -CommandName New-Item -MockWith { [PSCustomObject]@{ FullName = 'mock' } }
-            Mock -CommandName Set-Content -MockWith {}
+            $PreferenceDir = Join-Path $PreferenceDir 'missing'
+            Mock -CommandName Write-DPConfigContent -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
         }
 
@@ -39,15 +50,15 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
             $Result.ShowLogo | Should -BeFalse
             @($Result.SkipLibraries | Where-Object { $null -ne $_ }) | Should -HaveCount 0
 
-            Assert-MockCalled -CommandName New-Item -Times 1 -Exactly
-            Assert-MockCalled -CommandName Set-Content -Times 1 -Exactly
+            [IO.Directory]::Exists($PreferenceDir) | Should -BeTrue
+            Assert-MockCalled -CommandName Write-DPConfigContent -Times 1 -Exactly
         }
 
-        It 'Writes configuration content via Set-Content' {
+        It 'Writes configuration content through the reserved file stream' {
             $null = Set-DPConfig -ShowLogo $false -PassThru
 
-            Assert-MockCalled -CommandName Set-Content -ParameterFilter {
-                $null -ne $LiteralPath -and $null -ne $Value
+            Assert-MockCalled -CommandName Write-DPConfigContent -ParameterFilter {
+                $Stream -is [IO.FileStream] -and $null -ne $JsonContent
             } -Times 1 -Exactly
         }
     }
@@ -64,9 +75,9 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
                 $true
             }
             Mock -CommandName Get-Content -MockWith {
-                '{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}'
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}')
             }
-            Mock -CommandName Set-Content -MockWith {}
+            Mock -CommandName Write-DPConfigContent -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
         }
 
@@ -78,7 +89,7 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
             $Result.SkipLibraries | Should -Be @('a.dll', 'b.dll')
 
             Assert-MockCalled -CommandName Get-Content -Times 1 -Exactly
-            Assert-MockCalled -CommandName Set-Content -Times 1 -Exactly
+            Assert-MockCalled -CommandName Write-DPConfigContent -Times 1 -Exactly
         }
     }
 
@@ -93,40 +104,39 @@ Describe 'Set-DPConfig' -Tag 'Unit' {
                 [void]$PathType
                 $true
             }
-            Mock -CommandName Get-Content -MockWith { '{invalid json}' }
+            Mock -CommandName Get-Content -MockWith { [Text.Encoding]::UTF8.GetBytes('{invalid json}') }
             Mock -CommandName ConvertFrom-Json -MockWith { throw 'Invalid JSON' }
-            Mock -CommandName Set-Content -MockWith {}
+            Mock -CommandName Write-DPConfigContent -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
         }
 
-        It 'Writes an error and continues with defaults' {
-            $Result = Set-DPConfig -CheckForUpdates $false -PassThru -ErrorAction SilentlyContinue -ErrorVariable ConfigReadError
-
-            $Result.CheckForUpdates | Should -BeFalse
-            $Result.ShowLogo | Should -BeTrue
-            @($Result.SkipLibraries | Where-Object { $null -ne $_ }) | Should -HaveCount 0
-            $ConfigReadError | Should -Not -BeNullOrEmpty
-            ($ConfigReadError | ForEach-Object { $_.FullyQualifiedErrorId }) | Should -Contain 'DPConfigReadFailed,Set-DPConfig'
-
-            Assert-MockCalled -CommandName Set-Content -Times 1 -Exactly
+        It 'terminates without replacing invalid JSON even with error display suppressed' {
+            { Set-DPConfig -CheckForUpdates $false -PassThru -ErrorAction SilentlyContinue } |
+                Should -Throw -ErrorId 'DPConfigReadFailed,Set-DPConfig'
+            Assert-MockCalled -CommandName Write-DPConfigContent -Times 0 -Exactly
         }
     }
 
     Context 'When reset is requested with WhatIf' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $true }
-            Mock -CommandName Set-Content -MockWith {}
+            Mock -CommandName Write-DPConfigContent -MockWith {}
             Mock -CommandName Write-Host -MockWith {}
         }
 
         It 'Does not write configuration when ShouldProcess is declined' {
             $null = Set-DPConfig -Reset -WhatIf
 
-            Assert-MockCalled -CommandName Set-Content -Times 0 -Exactly
+            Assert-MockCalled -CommandName Write-DPConfigContent -Times 0 -Exactly
         }
     }
 
     Context 'Help metadata' {
+        It 'explains how to recover when Linux cannot read the saved file' {
+            $ResetHelp = Get-Help Set-DPConfig -Parameter Reset
+            $ResetHelp.Description.Text -join ' ' | Should -Match 'restore read access'
+        }
+
         It 'Includes comment-based help sections' {
             $Help = Get-Help -Name Set-DPConfig -Full
 

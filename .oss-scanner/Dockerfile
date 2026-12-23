@@ -11,7 +11,7 @@ RUN apt-get update --error-on=any && DEBIAN_FRONTEND=noninteractive apt-get inst
       ca-certificates=20261130ubuntu0.24.04.1 \
       curl=8.5.0-2ubuntu10.17 \
       git=1:2.43.0-1ubuntu7.5 \
-      jq=1.7.1-3ubuntu0.24.04.3 \
+      jq=1.7.1-3ubuntu0.24.04.4 \
       python3=3.12.3-0ubuntu2.1 \
       procps=2:4.0.4-4ubuntu3.3 \
       libunwind8=1.6.2-3build1.1 \

@@ -18,6 +18,30 @@ Import-DPBaseProfile [[-ModuleName] <String[]>] [-Force] [-ShowLoaderExceptions]
 
 ## Description
 
+**Breaking change for the next major version.** Gallery 2.4.0 can continue importing
+modules after a failed preload row. On unreleased `main`, a setup error stops the
+profile unchanged, without a summary. Failed, empty or malformed results emit one
+failed `DependencyPreload` summary and terminate before any service import.
+To make your own decision about partial results, call [Import-DPLibrary](Import-DPLibrary.md)
+directly and inspect each row, including the new `Runtime Provided` status.
+
+A terminating error can interrupt assignment. Inspect the failed row in `catch`.
+Start a fresh process before retrying. Assemblies, native search path changes and
+earlier module imports can remain in the current process.
+
+```powershell
+try {
+    Import-DPBaseProfile -SuppressLogo
+} catch {
+    if ($_.FullyQualifiedErrorId -like 'DPBaseProfilePreloadFailed,*') {
+        $_.TargetObject.PreloadResults
+    } elseif ($_.FullyQualifiedErrorId -like 'DPBaseProfileModuleImportFailed,*') {
+        $_.Exception.Data['DLLPickle.FailedResult']
+    }
+    throw
+}
+```
+
 `Import-DPBaseProfile` runs `Import-DPLibrary`, then imports the Microsoft
 service modules used in the validated base profile:
 
@@ -104,8 +128,9 @@ Default value: False
 
 ### PSCustomObject
 
-Returns one result for the DLLPickle preload step and one result for each
-imported module.
+On unreleased `main`, the summary carries individual `PreloadResults`.
+A successful summary is followed by one row per attempted service module.
+A failed module row terminates the sequence. The error targets the module name.
 
 ## Related Links
 

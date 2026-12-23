@@ -37,13 +37,13 @@ The generated about topic will be encoded UTF-8.
 
 When multiple Microsoft service modules are used in the same PowerShell
 session, they can package different versions of shared identity assemblies.
-Because only one assembly identity can be loaded into the process, module
-loading order can cause authentication failures.
+A shared assembly load context can bind only one version per simple name.
 
-DLLPickle addresses this with `Import-DPLibrary`, which preloads a known,
-compatible dependency set from the module's `bin` folder:
-
-- `bin/net8.0` on PowerShell 7.4+
+Import requires PowerShell Core 7.4 or later. Run `Import-DPLibrary`
+separately to preload. Gallery 2.4.0 uses only `bin/net8.0`. Unreleased main
+maps PowerShell 7.4 / CLR 8, 7.5 / CLR 9 and 7.6 / CLR 10 to `net8.0`,
+`net9.0` and `net10.0` respectively. It rejects mismatches and unknown lines
+including 7.7.
 
 The loader applies dependency-aware ordering, deterministic fallback ordering,
 and retries to improve reliability during assembly probing.
@@ -53,11 +53,17 @@ and retries to improve reliability during assembly probing.
 ### Recommended startup sequence
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 ```
 
-Run this before importing and connecting with Microsoft service modules.
+Check for missing or failed rows before importing any service module. Individual
+failures can return `Failed` even with `-ErrorAction Stop`. See the
+[recommended usage pattern](../Deep-Dive.md#recommended-usage-pattern).
 
 ### Configuration
 
@@ -78,14 +84,15 @@ Import-DPLibrary -SuppressLogo -ShowLoaderExceptions -Verbose
 
 ```powershell
 # Load DLLPickle dependencies first
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 
 # Inspect current configuration
 Get-DPConfig
-
-# Skip an environment-specific optional DLL if needed
-Set-DPConfig -SkipLibraries @('System.Diagnostics.DiagnosticSource.dll')
 ```
 
 # NOTE
@@ -98,9 +105,9 @@ replace module-specific authentication guidance from each service module owner.
 If you still encounter load issues:
 
 1. Confirm DLLPickle is loaded before service modules.
-1. Run `Import-DPLibrary -ShowLoaderExceptions -Verbose`.
+1. Retry in a fresh PowerShell process with `Import-DPLibrary -ShowLoaderExceptions -Verbose`.
 1. Update DLLPickle to the latest release.
-1. Use `Set-DPConfig -SkipLibraries` only for environment-specific exceptions.
+1. Check [recovery steps](../Troubleshooting.md) before changing exclusions.
 
 # SEE ALSO
 
@@ -108,8 +115,8 @@ If you still encounter load issues:
 - [Get-DPConfig](Get-DPConfig.md)
 - [Set-DPConfig](Set-DPConfig.md)
 - [Find-DLLInPSModulePath](Find-DLLInPSModulePath.md)
-- [Project README](../../../README.md)
-- [Deep Dive](../../Deep-Dive.md)
+- [Project README](https://github.com/SamErde/DLLPickle/blob/main/README.md)
+- [Deep Dive](../Deep-Dive.md)
 
 # KEYWORDS
 

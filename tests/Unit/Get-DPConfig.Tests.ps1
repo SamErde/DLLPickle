@@ -1,6 +1,10 @@
 ﻿BeforeAll {
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPConfigPath.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Get-DPDefaultConfig.ps1"
+    . "$PSScriptRoot/../../src/DLLPickle/Private/Read-DPConfigFile.ps1"
     Set-Location -Path $PSScriptRoot
     . (Resolve-Path ([System.IO.Path]::Combine('..', '..', 'src', 'DLLPickle', 'Public', 'Get-DPConfig.ps1')))
+    Mock Join-Path { "$TestDrive/preferences" } -ParameterFilter { $ChildPath -eq 'DLLPickle' }
 }
 
 Describe 'Get-DPConfig' -Tag 'Unit' {
@@ -23,7 +27,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $true }
             Mock -CommandName Get-Content -MockWith {
-                '{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}'
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false,"ShowLogo":false,"SkipLibraries":["a.dll","b.dll"]}')
             }
         }
 
@@ -40,7 +44,7 @@ Describe 'Get-DPConfig' -Tag 'Unit' {
     Context 'When configuration JSON is invalid' {
         BeforeEach {
             Mock -CommandName Test-Path -MockWith { $true }
-            Mock -CommandName Get-Content -MockWith { '{invalid json}' }
+            Mock -CommandName Get-Content -MockWith { [Text.Encoding]::UTF8.GetBytes('{invalid json}') }
             Mock -CommandName ConvertFrom-Json -MockWith { throw 'Invalid JSON' }
         }
 

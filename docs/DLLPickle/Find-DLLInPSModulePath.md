@@ -21,7 +21,7 @@ Show a list of all DLLs in PowerShell module paths that contain the specified pr
 
 ```powershell
 Find-DLLInPSModulePath [[-ProductName] <string>] [[-FileName] <string>] [[-Path] <string[]>]
- [[-ExcludeDirectories] <string[]>] [[-Scope] <string>] [-NewestVersion] [-ShowDetails]
+ [[-ExcludeDirectories] <string[]>] [[-Scope] <string>] [-NewestVersion]
  [<CommonParameters>]
 ```
 
@@ -41,29 +41,19 @@ Can optionally check custom locations using the -Path parameter.
 
 ### EXAMPLE 1
 
+```powershell
 Find-DLLInPSModulePath -ProductName "Microsoft Identity"
+```
 
 Find all DLLs with 'Microsoft Identity' in their ProductName property within installed PowerShell module locations.
 
 ### EXAMPLE 2
 
+```powershell
 Find-DLLInPSModulePath -FileName "Microsoft.IdentityModel*.dll"
+```
 
 Find all DLL files matching the pattern 'Microsoft.IdentityModel*.dll' that also have 'Microsoft Identity' in their ProductName.
-
-Example Output:
-
-InternalName                                        ProductVersion Module
-------------                                        -------------- ------
-Microsoft.Identity.Abstractions.dll                 9.5.0.0        DLLPickle
-Microsoft.IdentityModel.Abstractions.dll            0.0.0.0        Az.Accounts
-Microsoft.IdentityModel.JsonWebTokens.dll           8.6.0.0        ExchangeOnlineManagement
-Microsoft.IdentityModel.Logging.dll                 8.6.0.0        ExchangeOnlineManagement
-Microsoft.IdentityModel.Protocols.dll               8.6.1.0        WinTuner
-Microsoft.IdentityModel.Protocols.OpenIdConnect.dll 8.6.1.0        WinTuner
-Microsoft.IdentityModel.Tokens.dll                  8.6.0.0        ExchangeOnlineManagement
-Microsoft.IdentityModel.Validators.dll              8.6.1.0        WinTuner
-System.IdentityModel.Tokens.Jwt.dll                 8.6.0.0        ExchangeOnlineManagement
 
 ## PARAMETERS
 
@@ -191,27 +181,6 @@ Aliases: []
 ParameterSets:
 - Name: (All)
   Position: 4
-  IsRequired: false
-  ValueFromPipeline: false
-  ValueFromPipelineByPropertyName: false
-  ValueFromRemainingArguments: false
-DontShow: false
-AcceptedValues: []
-HelpMessage: ''
-```
-
-### -ShowDetails
-
-Display formatted output to host in addition to returning objects to the pipeline.
-
-```yaml
-Type: System.Management.Automation.SwitchParameter
-DefaultValue: False
-SupportsWildcards: false
-Aliases: []
-ParameterSets:
-- Name: (All)
-  Position: Named
   IsRequired: false
   ValueFromPipeline: false
   ValueFromPipelineByPropertyName: false

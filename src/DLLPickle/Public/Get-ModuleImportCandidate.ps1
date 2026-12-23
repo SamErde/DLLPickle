@@ -1,38 +1,41 @@
 function Get-ModuleImportCandidate {
     <#
         .SYNOPSIS
-        Reports the version, path, and scope that would be imported for a given module name.
+        Estimates which installation PowerShell might import for each distinct name.
 
         .DESCRIPTION
-        Searches PSModulePath in order to determine which version of a module would be imported
-        by Import-Module, mimicking PowerShell's module resolution logic.
+        Selects the highest available version in the first eligible PSModulePath root.
+        The result estimates selection without importing the module. Check Get-Module for loaded copies.
+        Unresolved names produce nonterminating errors. Use -ErrorAction Stop to stop on the first error.
 
         .PARAMETER Name
-        The name or array of names of the module to check.
+        Literal module names as an array or strings from the pipeline.
 
         .PARAMETER Scope
-        Limits the search to modules installed for the CurrentUser, AllUsers, or Any (default) scope.
+        Limit selection to known CurrentUser or AllUsers roots. Any (default) also includes Unknown roots.
+        Directory case must match the known root exactly. Windows drive-letter case is ignored.
 
         .OUTPUTS
         A full [System.Management.Automation.PSModuleInfo] object with a Scope and custom type name (DLLPickle.ModuleImportCandidate) added.
 
         .EXAMPLE
         Get-ModuleImportCandidate -Name "Pester"
-        Gets the effective module information for Pester from any scope.
+        Estimates the import candidate for Pester from any scope.
 
         .EXAMPLE
         Get-ModuleImportCandidate "PSReadLine" -Scope CurrentUser
-        Gets the effective module information for PSReadLine only from the CurrentUser scope.
+        Estimates the import candidate for PSReadLine only from the CurrentUser scope.
 
         .EXAMPLE
         "Pester", "PSReadLine" | Get-ModuleImportCandidate
-        Gets the effective module information for multiple modules from any scope.
+        Estimates the import candidate for multiple modules from any scope.
         #>
     [CmdletBinding()]
-    [OutputType([PSCustomObject])]
+    [OutputType([System.Management.Automation.PSModuleInfo])]
     param(
         [Parameter(Mandatory = $true, ValueFromPipeline = $true)]
-        [ValidateNotNullOrEmpty()]
+        [AllowNull()]
+        [AllowEmptyString()]
         [string[]]$Name,
 
         [Parameter(Mandatory = $false)]
@@ -41,60 +44,90 @@ function Get-ModuleImportCandidate {
     )
 
     begin {
-        # Set a flag to indicate if the module path was found.
-        $FoundModule = $false
+        # Case sensitivity can vary by volume. Deduplicate exact requests and resolved installations separately.
+        $Requested = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $Emitted = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 
-        # Split PSModulePath into individual paths, using a switch statement to only get paths in the specified scope or default to any scope.
-        $ScopeFilter = switch ($Scope) {
-            'CurrentUser' { [ScriptBlock] { $_ -like "$HOME*" -and (Test-Path -Path $_ -PathType Container -ErrorAction SilentlyContinue) } }
-            'AllUsers' { [ScriptBlock] { $_ -notlike "$HOME*" -and (Test-Path -Path $_ -PathType Container -ErrorAction SilentlyContinue) } }
-            'Any' { [ScriptBlock] { Test-Path -Path $_ -PathType Container -ErrorAction SilentlyContinue } }
+        # Get-Module deduplicates search roots without regard to case, even on Linux.
+        $SeenRoots = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $ModulePaths = foreach ($Path in $env:PSModulePath -split [IO.Path]::PathSeparator) {
+            if (![IO.Path]::IsPathFullyQualified($Path)) { continue }
+            $Shadowed = !$SeenRoots.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path)))
+            $PathScope = Get-DPModulePathScope -Path $Path
+            if ($Scope -eq 'Any' -or $Scope -eq $PathScope) {
+                [pscustomobject]@{ Path = $Path; Scope = $PathScope; Shadowed = $Shadowed }
+            }
         }
-        $ModulePaths = $env:PSModulePath -split [System.IO.Path]::PathSeparator |
-            Where-Object -FilterScript $ScopeFilter
     } # end begin
 
     process {
+        foreach ($ModuleName in ($Name ?? @(''))) {
+            if (!$Requested.Add($ModuleName)) { continue }
+            if ([string]::IsNullOrWhiteSpace($ModuleName) -or $ModuleName -in '.', '..' -or
+                $ModuleName -match '[\x00\\/:*?\[\]]') {
+                Write-Error "Expected a literal module name, got '$ModuleName'." -Category InvalidArgument -TargetObject $ModuleName
+                continue
+            }
+            $Candidate = $null
+            $Available = $null
+            foreach ($Root in $ModulePaths) {
+                $Folder = [IO.DirectoryInfo]::new([IO.Path]::Combine($Root.Path, $ModuleName))
+                if (!$Folder.Exists -or $Folder.LinkTarget) { continue }
 
-        foreach ($ModuleName in $Name) {
-            $FoundModule = $false
-            foreach ($BasePath in $ModulePaths) {
-                # Get the full module path and scope to check.
-                $ModuleFolder = Join-Path -Path $BasePath -ChildPath $ModuleName
-                $BasePathScope = if ($BasePath -like "$HOME*") { 'CurrentUser' } else { 'AllUsers' }
-                if (Test-Path -Path $ModuleFolder) {
-                    # Found the module, now get the highest version for directories that can be parsed as versions.
-                    $VersionFolders = Get-ChildItem -Path $ModuleFolder -Directory -ErrorAction SilentlyContinue |
-                        Where-Object { [version]::TryParse($_.Name, [ref]$null) } |
-                        Sort-Object { [version]$_.Name } -Descending
-
-                    if ($VersionFolders) {
-                        $HighestVersion = $VersionFolders | Select-Object -ExpandProperty Name -First 1
-                        $ModuleInfo = Get-Module -Name $ModuleName -ListAvailable |
-                            Where-Object { $_.Version -eq [version]$HighestVersion }
-                        $ModuleInfo | Add-Member -MemberType NoteProperty -Name Scope -Value $BasePathScope
-                        $ModuleInfo.PSObject.TypeNames.Insert(0, 'DLLPickle.ModuleImportCandidate')
-                    } else {
-                        # Module folder exists but no version sub-folders.
-                        $ModuleInfo = Get-Module -Name $ModuleName -ListAvailable | Sort-Object -Property Version -Descending -Unique | Select-Object -First 1
-                        $ModuleInfo | Add-Member -MemberType NoteProperty -Name Scope -Value $BasePathScope
-                        $ModuleInfo.PSObject.TypeNames.Insert(0, 'DLLPickle.ModuleImportCandidate')
-                    } # end if VersionFolders
-
-                    # Stop searching after first match
-                    $FoundModule = $true
+                if ($Root.Shadowed) {
+                    # An absolute lookup echoes the caller's casing. Use the stored spelling
+                    # so that repeated aliases still identify the same installation.
+                    $Lookup = $Folder.FullName
+                    foreach ($Entry in $Folder.Parent.EnumerateDirectories($ModuleName, [IO.SearchOption]::TopDirectoryOnly)) {
+                        $Lookup = $Entry.FullName
+                        if ($Entry.Name.Equals($ModuleName, [StringComparison]::Ordinal)) { break }
+                    }
+                    $Lookup = $Lookup -replace '([`*?\[\]])', '`$1'
+                    $AtRoot = @(Get-Module -Name $Lookup -ListAvailable -ErrorAction Ignore)
+                } else {
+                    # Before PowerShell 7.6, WildcardPattern.Escape leaves backticks unescaped.
+                    $Available ??= @(Get-Module -Name ($ModuleName.Replace('`', '``')) -ListAvailable)
+                    $AtRoot = $Available
+                }
+                $Candidate = $AtRoot |
+                    Where-Object {
+                        if ($_.Name -ne $ModuleName -or ![IO.Path]::IsPathFullyQualified($_.ModuleBase)) { return $false }
+                        $DiscoveredFolder = [IO.Path]::Combine($Root.Path, $_.Name)
+                        $Relative = [IO.Path]::GetRelativePath($DiscoveredFolder, $_.ModuleBase)
+                        if ($Relative -ne '.' -and $Relative -ne $_.Version.ToString()) { return $false }
+                        # A volume may alias different case or Unicode spellings. Require the discovered
+                        # module file to exist through the requested spelling before accepting an alias.
+                        if (!$ModuleName.Equals($_.Name, [StringComparison]::Ordinal)) {
+                            $AliasPath = [IO.Path]::Join($Folder.FullName, $Relative, [IO.Path]::GetFileName($_.Path))
+                            $AliasFile = [IO.FileInfo]::new($AliasPath)
+                            if ($AliasFile.Directory.LinkTarget -or !$AliasFile.Exists -or $AliasFile.LinkTarget) { return $false }
+                            # A second directory can contain a copy of the same manifest. If the requested
+                            # spelling exists as its own directory entry, the other spelling is not an alias.
+                            foreach ($Entry in $Folder.Parent.EnumerateDirectories($ModuleName, [IO.SearchOption]::TopDirectoryOnly)) {
+                                if ($Entry.Name.Equals($ModuleName, [StringComparison]::Ordinal)) { return $false }
+                            }
+                        }
+                        $Base = [IO.DirectoryInfo]::new($_.ModuleBase)
+                        $Installation = if ($Relative -eq '.') { $Base } else { $Base.Parent }
+                        # GetRelativePath folds case on Windows and macOS, even on case-sensitive volumes.
+                        # The volume already matched. Ignore drive-letter casing when comparing directories.
+                        $Offset = [IO.Path]::GetPathRoot($Folder.FullName).Length
+                        $Base.Exists -and !$Base.LinkTarget -and !$Installation.LinkTarget -and
+                        [string]::Equals($Installation.Parent.FullName.Substring($Offset), $Folder.Parent.FullName.Substring($Offset), [StringComparison]::Ordinal)
+                    } |
+                    Sort-Object -Property Version -Descending |
+                    Select-Object -First 1
+                if ($Candidate) {
+                    if (!$Emitted.Add($Candidate.ModuleBase)) { break }
+                    $Candidate | Add-Member -NotePropertyName Scope -NotePropertyValue $Root.Scope
+                    $Candidate.PSObject.TypeNames.Insert(0, 'DLLPickle.ModuleImportCandidate')
+                    $Candidate
                     break
-                } # end if Test-Path ModuleFolder
-            } # end foreach BasePath
-
-            if ($FoundModule) {
-                # Output the module info object
-                $ModuleInfo
-            } else {
-                # Module not found in any path. Return an empty, but named object with null properties.
-                Write-Warning "Module '$ModuleName' not found in PSModulePath (Scope: $Scope).`n"
-                $null
-            } # end if FoundModule
+                }
+            }
+            if (!$Candidate) {
+                Write-Error "No usable installation of '$ModuleName' in PSModulePath (Scope: $Scope)." -Category ObjectNotFound -TargetObject $ModuleName
+            }
         } # end foreach ModuleName
     } # end process
 } # end function Get-ModuleImportCandidate

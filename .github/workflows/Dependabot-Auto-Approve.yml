@@ -1,5 +1,6 @@
-# Auto-approves and registers auto-merge for Dependabot pull requests that update the NuGet runtime bundle in src/DLLPickle.Build (patch/minor only).
-# Major updates are converted to a draft PR with detailed review notes (decision 4 / docs/Architecture.md section 8.2) -- never auto-merged or auto-published.
+# Eligible NuGet updates with a reported major bump take the draft path.
+# The auto-merge condition matches any other update type, including an empty value.
+# Keep this workflow disabled during the issue 373 hold. Handle major drafts manually.
 #
 # Requirements:
 #
@@ -177,12 +178,9 @@ jobs:
           GITHUB_TOKEN: ${{ steps.generate_token.outputs.token }}
         run: |
           set -euo pipefail
-          echo "⏭️ Major version update: converting to a reviewed draft (no auto-merge, no auto-publish)."
+          echo "⏭️ Major version update: requesting draft status for maintainer review."
 
-          # Decision 4 (docs/Architecture.md section 8.2): a major upstream bump is still fully tested,
-          # but it lands as a DRAFT PR with detailed notes rather than auto-merging. A maintainer
-          # promotes it to ready and merges after sign-off; the merge then publishes a MAJOR module
-          # release (carry the squash commit as `breaking:`).
+          # This step does not wait for CI or authenticated evidence.
           gh pr ready --undo "$PR_URL"
 
           # Build a real NuGet package link from the first reported dependency (no fabricated changelog URL).
@@ -193,9 +191,9 @@ jobs:
             NUGET_LINK="(package name unavailable from Dependabot metadata)"
           fi
 
-          gh pr comment "$PR_URL" --body "🔔 **Major dependency update — draft for review (not auto-merged, not auto-published)**
+          gh pr comment "$PR_URL" --body "🔔 **Major dependency update — draft for maintainer review**
 
-          Per the tracked-dependency release contract (decision 4 / \`docs/Architecture.md\` §8.2), a major upstream bump is fully tested but lands as a **draft PR** with detailed notes. A maintainer promotes it to *ready* and merges after sign-off; the merge then publishes a **major** module release (carry the squash commit as \`breaking:\`).
+          This step requests draft status without auto-approving or merging. Checks may still be pending. Verify the current revision before acting on this comment.
 
           **Dependencies:** \`${DEP_NAMES:-unknown}\`
 
@@ -203,26 +201,30 @@ jobs:
 
           **Update type:** \`${UPDATE_TYPE}\`
 
-          **Package:** ${NUGET_LINK} — see the package's Release Notes / changelog for breaking changes.
+          **First reported package:** ${NUGET_LINK} — review release notes for every affected package.
 
           **Per-TFM major-update evidence (required before marking ready)**
 
           | TFM | Resolved graph + selected assets | Added/removed/changed assemblies | Conflict-surface delta | Scenario outcomes |
           |---|---|---|---|---|
-          | \`net8.0\` | \`tfm-alignment.json\` | package composition/size artifacts | PowerShell 7.4 Windows/Linux/macOS profile artifacts | exact PowerShell 7.4 result artifacts |
-          | \`net9.0\` | \`tfm-alignment.json\` | package composition/size artifacts | PowerShell 7.5 Windows/Linux/macOS profile artifacts | exact PowerShell 7.5 result artifacts |
-          | \`net10.0\` | \`tfm-alignment.json\` | package composition/size artifacts | PowerShell 7.6 Windows/Linux/macOS profile artifacts | exact PowerShell 7.6 result artifacts |
+          | \`net8.0\` | change report + preload alignment | \`AssemblyDelta\` | \`ConflictSurfaceDelta\` + 7.4 upstream profiles | 7.4 runtime and upstream results |
+          | \`net9.0\` | change report + preload alignment | \`AssemblyDelta\` | \`ConflictSurfaceDelta\` + 7.5 upstream profiles | 7.5 runtime and upstream results |
+          | \`net10.0\` | change report + preload alignment | \`AssemblyDelta\` | \`ConflictSurfaceDelta\` + 7.6 upstream profiles | 7.6 runtime and upstream results |
 
-          The structured JSON reports are attached to the required **Build gate** and **Validate upstream compatibility tooling** checks: ${PR_URL}/checks. Missing, stale, unaccepted, or drifted profile evidence fails closed; this comment is an index, not a substitute for the artifacts.
+          **Where to check.** Check Windows, Linux and macOS for every row. Follow [PR checks](${PR_URL}/checks) to the Actions runs for this revision. Look for \`package-tfm-alignment\` in Validate .NET Packages, \`package-policy-reports\`, \`runtime-*\` and \`dependency-change-report\` in Build Module, and \`upstream-*\` in Upstream Compatibility. A green Build gate can include a skipped dependency report after a maintainer push. Hold the draft if required evidence is missing, stale, failing or has unaccepted drift.
 
-          **Size policy:** \`artifact-size.json\` must remain within \`build/artifact-size-baseline.json\`; a material breach requires explicit review even when the nominal update is minor.
-
-          **Maintainer checklist (complete before marking ready)**
+          **Maintainer checklist before marking ready**
 
           - [ ] Re-adjudicate the §3 preload/block classifications for the bumped package(s).
-          - [ ] Confirm all three resolved graphs and selected-asset rows in \`tfm-alignment.json\`.
-          - [ ] Review added, removed, and hash-changed assemblies plus per-TFM/full size deltas.
+          - [ ] Compare base and candidate graphs, selected assets and deltas in \`dependency-change-report.json\`. Confirm selected preload runtime assets in \`tfm-alignment.json\`.
+          - [ ] Review added, removed and hash-changed assemblies against the candidate composition. Check per-TFM and full size deltas.
           - [ ] Re-adjudicate each profile/platform conflict fingerprint and both import orders.
           - [ ] Review every exact-runtime scenario outcome and preserve #174 process isolation.
-          - [ ] Complete the authenticated read-only release gates listed in \`docs/generated/Compatibility-Evidence.md\`; do not represent unexecuted probes as passing.
-          - [ ] Merge carrying a \`breaking:\` prefix so the release publishes a **major** module version. ⚠️ The default squash subject is Dependabot's \`deps:\` commit message, which \`Get-VersionBump.ps1\` maps to a **minor** bump — edit the squash commit subject to \`breaking:\` before confirming the merge, or the release will publish the wrong (minor) version."
+          - [ ] Compare \`artifact-size.json\` with \`build/artifact-size-baseline.json\` and obtain explicit review of any material breach.
+
+          **Before merge**
+
+          - [ ] Obtain real-environment authenticated sign-off for the bundle. [Compatibility-Evidence.md](https://github.com/SamErde/DLLPickle/blob/main/docs/generated/Compatibility-Evidence.md) lists probes. Deterministic tests cannot supply this sign-off.
+          - [ ] Confirm required checks and maintainer approval to merge. Verify the all-version publication hold before merging. Each exact RC and stable release requires separate human authorization before publication.
+
+          **At an authorized merge**, use \`breaking:\` in the squash subject for a major bump. In automatic analysis \`deps:\` contributes a minor bump and the highest applicable bump wins. Release analysis is suspended during the hold. Do not dispatch or rerun the legacy publisher. See [Architecture §§8.1–8.3](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)."

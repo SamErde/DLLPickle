@@ -5,26 +5,16 @@ update policies.
 
 ## Runtime Baseline
 
-DLLPickle ships three physically isolated bundles for the exact profiles in the
+Gallery 2.4.0 uses only `bin/net8.0`. Import requires Core 7.4 or later and exposes the commands. Run `Import-DPLibrary` to preload.
+
+Unreleased `main` builds three physically isolated bundles for the exact profiles in the
 [generated support matrix](generated/Support-Matrix.md): PowerShell 7.4 / .NET 8
 (`net8.0`), PowerShell 7.5 / .NET 9 (`net9.0`), and PowerShell 7.6 / .NET 10
 (`net10.0`). The loader checks both the PowerShell minor and CLR major and fails
 closed on an undeclared or mismatched profile. Legacy Windows PowerShell 5.1 and
 .NET Framework dependency paths are not supported by the automated preloader.
 
-The *automated* fix (`Import-DPLibrary` / `Import-DPBaseProfile`) requires
-one of those supported .NET profiles because it depends on `AssemblyLoadContext`. The
-*inspection / diagnostic* helpers (`Find-DLLInPSModulePath`,
-`Get-ModuleImportCandidate`, `Get-ModulesWithDependency`,
-`Get-ModulesWithVersionSortedIdentityClient`, `Test-DPLibraryConflict`) are
-intentionally cross-edition — from a supported PowerShell session they still inspect
-the current-user Windows PowerShell roots (for example
-`Documents\WindowsPowerShell\Modules`), and when actually running on 5.1 they
-also auto-seed the all-users WinPS root. That lets a Windows PowerShell 5.1
-user still discover which module to load first and apply the conflict
-workaround manually. See
-[Architecture.md](Architecture.md) §1.2 for the full platform-support
-contract.
+Use `Find-DLLInPSModulePath -Path` from Core for Windows PowerShell roots outside `PSModulePath`. Known roots classify scope. Candidate helpers search `PSModulePath`, `Get-ModulesWithDependency` relies on PSResourceGet file-list metadata and `Test-DPLibraryConflict` inspects loaded modules. See [Troubleshooting](Troubleshooting.md).
 
 ## Purpose
 
@@ -33,7 +23,7 @@ libraries to resolve DLL version conflicts in mixed-module PowerShell sessions.
 This is a core feature, not a bug: we want the newest compatible versions
 loaded first.
 
-For usage guidance, see [README.md](../README.md) and [docs/index.md](index.md).
+For usage guidance, see [README.md](https://github.com/SamErde/DLLPickle/blob/main/README.md) and [docs/index.md](index.md).
 
 ## Dependency Management Strategy
 
@@ -42,61 +32,21 @@ alignment**: it must restore under `--locked-mode`, build and pass tests for all
 three TFMs, and have NuGet select a managed asset for every preload package in
 each restored `project.assets.json` target graph. `tools/Test-DLLPickleTfmAlignment.ps1`
 records those selected assets rather than approximating compatibility from folder
-names. Only then does the severity of the version jump decide how it ships:
+names. See [Architecture](Architecture.md) §8 for the release gates and recovery procedure.
 
-| Update Type | Policy |
-| ----------- | ------ |
-| **Patch / Minor** (x.Y.Z) | May auto-approve and register auto-merge only when the exact actor/author, file-set, complete TFM/runtime matrix, upstream-policy, build, artifact-size, and dependency-review gates pass. A conditional TFM pin, classification edit, or material size growth routes to review. Identity-library bumps ship as a **minor** module release through the `deps:` prefix. |
-| **Major** (X.y.z) | Fully tested and TFM-verified, with per-TFM graph/asset/assembly/size evidence and the conflict surface re-adjudicated, but converted to a **draft PR** — **not** auto-merged and **not** auto-published. A maintainer promotes and merges it as a **major** release (`breaking:`). |
-| **Upstream PowerShell module drift** | Candidate PR or issue after the scheduled inventory + drift check. |
+| Update | Review path |
+| --- | --- |
+| Patch or minor | NuGet auto-approval is suspended during the release hold. Review PRs manually and prevent auto-merge. Verify alignment, file scope, size and conflict evidence. |
+| Major | Manually mark the PR as a draft while automation is suspended. Review TFM, asset, assembly, size and conflict deltas. |
+| Upstream PowerShell module drift | Candidate PR or issue after scheduled inventory and comparison. |
 
-> **Publish note.** A merged dependency PR publishes a new gallery version only
-> when its commit also carries a release-worthy Conventional Commit prefix (see
-> Versioning, below). Dependabot's NuGet commits use the `deps:` prefix, which
-> `Get-VersionBump.ps1` recognizes as a **minor** release prefix, so an
-> auto-merged minor/patch bump publishes a **minor** release on its own. Major
-> dependency PRs are converted to a reviewed draft with detailed notes (not
-> auto-merged or auto-published) and merged carrying a `breaking:` prefix; an
-> explicit TFM-alignment check (`tools/Test-DLLPickleTfmAlignment.ps1`) runs
-> fail-closed in the candidate flow. See
-> [Architecture.md](Architecture.md) §8.2.
-
-The automation that supports this: Dependabot opens NuGet update PRs; the
-**Dependabot-Auto-Approve** workflow auto-approves and squash-merges patch/minor
-updates (restricted to the exact `DLLPickle.csproj` / `packages.lock.json`
-  allow-list, and only after the `Build gate`, `Validate upstream compatibility
-  tooling`, complete exact-runtime matrix, artifact-size policy, and
-  `dependency-review` required checks pass) and excludes major
-updates from auto-merge, converting them to a reviewed **draft PR** with detailed
-notes instead.
+Require real-environment authenticated sign-off before merging bundle changes. Keep Dependabot PR creation and CI running. Verify the [release hold](Architecture.md#81-release-sequence) before merging.
 
 ## Versioning
 
-DLLPickle follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
-Releases are cut automatically by the **Release-and-Publish** workflow, which
-derives the bump **solely from the [Conventional Commit](https://www.conventionalcommits.org/)
-prefixes** of the commits since the last tag (see
-[`../.github/ci-scripts/Get-VersionBump.ps1`](../.github/ci-scripts/Get-VersionBump.ps1)):
+**All versions are on hold.** Keep the legacy publisher disabled. This revision stops both eligible merges and manual dispatches before checkout. Do not dispatch or rerun it. Each exact RC and stable release requires separate human authorization before public tagging, GitHub Release creation or Gallery publication.
 
-| Bump | Commit prefix |
-| ---- | ------------- |
-| **MAJOR** (`X.y.z`) | `BREAKING CHANGE:`, `breaking:`, or `major-release` |
-| **MINOR** (`x.Y.z`) | `feat:` (or `minor:`), and `deps:` (Dependabot's NuGet bumps) |
-| **PATCH** (`x.y.Z`) | `fix:`, `perf:`, `refactor:`, `security:`, or `chore:` |
-
-The bump is decided by the commit prefix alone — there is **no** separate
-detection of dependency or MSAL version changes. The automated MSAL /
-identity-library bumps that are the module's core purpose land as `deps:`
-(Dependabot's NuGet prefix), which `Get-VersionBump.ps1` maps to a **minor**
-release, so an auto-merged minor/patch bump produces a minor release on its own.
-A bundled-library **major** jump is reviewed as a draft PR and merged carrying a
-`breaking:` prefix. See [Architecture.md](Architecture.md) §8.2 for the
-full lifecycle.
-
-A new PowerShell Gallery version is published **only** when a change affects the
-published module bundle (`src/DLLPickle/**` or the bundled package set). CI-,
-docs-, policy-, and tooling-only changes do not trigger a release. See
-[CHANGELOG.md](../CHANGELOG.md) for the released history.
+In older runs, tagging can precede the build and the GitHub Release can precede Gallery publication. On failure stop promotion and follow [Architecture §8.3](Architecture.md#83-manual-dispatch-and-recovery) for independent verification and fresh authorization. Cleanup is selective and cannot reverse a Gallery upload.
 
 ## Upstream Compatibility Automation
 
@@ -125,7 +75,7 @@ candidate generation, restore, build, and issue reproduction tests pass.
 
 ## NuGet Package Dependencies
 
-Version strategy in `DLLPickle.csproj` is **major-locked floating** (`N.*`); the
+The preload package strategy in `DLLPickle.csproj` is **major-locked floating** (`N.*`); the
 lock file pins the concrete resolved version for all three TFMs. Common versions
 are preserved across TFMs unless profile evidence requires a reviewed conditional
 pin.
@@ -142,12 +92,13 @@ pin.
 | `Microsoft.IdentityModel.Tokens` | `8.*` | Token validation/processing |
 | `System.IdentityModel.Tokens.Jwt` | `8.*` | JWT handlers |
 
+The universal bundle also requires `System.Security.Cryptography.ProtectedData` (minimum `4.7.0`, currently locked to `4.7.0`) for non-Windows hosts. Windows filters the bundled copy. The two Extensions abstractions and `System.Diagnostics.DiagnosticSource` have `10.*` references with runtime assets excluded. See [Architecture §3](Architecture.md#3-the-preload-decision-model).
+
 ### Upstream package documentation
 
 The libraries DLLPickle tracks for preloading are maintained and documented by
 their own code owners:
 
-- [Microsoft.Identity.Abstractions](https://www.nuget.org/packages/Microsoft.Identity.Abstractions)
 - [Microsoft.Identity.Client](https://www.nuget.org/packages/Microsoft.Identity.Client)
 - [Microsoft.IdentityModel.Abstractions](https://www.nuget.org/packages/Microsoft.IdentityModel.Abstractions)
 - [Microsoft.IdentityModel.JsonWebTokens](https://www.nuget.org/packages/Microsoft.IdentityModel.JsonWebTokens)
@@ -206,10 +157,14 @@ Protections in place:
 1. OSSF Scorecard monitoring
 1. Package lock file for reproducible restore
 1. Automated build and test validation
-1. CODEOWNERS review gates
+1. CODEOWNERS review routing
 1. Upstream compatibility inventory + candidate PR workflow
 
-Manual review required for:
+For `main`, the ruleset requires an up-to-date branch, resolved review conversations, code quality at the error threshold and three checks (`Build gate`, `Validate upstream compatibility tooling` and `dependency-review`). It requires zero approvals and does not require code-owner approval. At zero, the extra approval setting for [unattributed Copilot PRs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#additional-approval-for-unattributed-copilot-pull-requests) has no effect. Maintain the separate sign-off and publication controls in [Architecture §8](Architecture.md#81-release-sequence).
+
+The first two checks aggregate path-dependent jobs. Ordinary documentation changes can skip build, runtime, scanner and upstream validation jobs. Project or lock changes trigger those jobs and the separate **Validate .NET Packages** workflow, which also runs on other `src/DLLPickle.Build/**` changes and edits to its own workflow. Inspect the jobs and artifacts for the current revision.
+
+Maintainer policy requires manual review in the following cases.
 
 - Major version upgrades
 - New package additions
@@ -219,10 +174,10 @@ Manual review required for:
 
 ## References
 
-- [Dependabot Configuration](/.github/dependabot.yml)
-- [Auto-Approve Workflow](/.github/workflows/Dependabot-Auto-Approve.yml)
-- [Dependency Review Workflow](/.github/workflows/Dependency-Review.yml)
-- [Package Validation Workflow](/.github/workflows/Validate-Packages.yml)
-- [CODEOWNERS](/.github/CODEOWNERS)
-- [Security Policy](/SECURITY.md)
-- [Contributing Guide](/.github/CONTRIBUTING.md)
+- [Dependabot Configuration](https://github.com/SamErde/DLLPickle/blob/main/.github/dependabot.yml)
+- [Auto-Approve Workflow](https://github.com/SamErde/DLLPickle/blob/main/.github/workflows/Dependabot-Auto-Approve.yml)
+- [Dependency Review Workflow](https://github.com/SamErde/DLLPickle/blob/main/.github/workflows/Dependency-Review.yml)
+- [Package Validation Workflow](https://github.com/SamErde/DLLPickle/blob/main/.github/workflows/Validate-Packages.yml)
+- [CODEOWNERS](https://github.com/SamErde/DLLPickle/blob/main/.github/CODEOWNERS)
+- [Security Policy](https://github.com/SamErde/DLLPickle/blob/main/SECURITY.md)
+- [Contributing Guide](https://github.com/SamErde/DLLPickle/blob/main/.github/CONTRIBUTING.md)

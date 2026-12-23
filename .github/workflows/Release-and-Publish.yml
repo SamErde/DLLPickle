@@ -5,7 +5,7 @@ on:
     types: [closed]
     branches:
       - main
-    # Auto-trigger a release+publish ONLY when the change affects the PUBLISHED module bundle.
+    # #373 holds all versions before checkout. Keep the bundle path filter for the reviewed successor.
     # CI, policy, docs, tests, tooling, and build-script-only changes must NOT publish a new gallery
     # version (they leave the shipped DLLs + module source byte-identical). The paths below are exactly
     # the inputs that change the published artifact:
@@ -14,8 +14,7 @@ on:
     #   src/DLLPickle.Build/packages.lock.json - the resolved bundled DLL versions
     # Deliberately excluded: build/** (build scripts + dependency-policy.json), .github/** (CI),
     # tests/**, tools/**, docs/**, *.md, and src/DLLPickle.Build/DLLPickle.sln - none change the bundle.
-    # Rare genuine packaging-logic changes (build/DLLPickle.Build.ps1) should be released with a
-    # manual workflow_dispatch run.
+    # Do not dispatch or rerun this workflow, even for packaging-only changes.
     paths:
       - "src/DLLPickle/**"
       - "src/DLLPickle.Build/DLLPickle.csproj"
@@ -23,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       version_bump:
-        description: "Choose release bump for manual runs. Select auto to analyze commit messages (BREAKING/feat/fix patterns) and determine the bump automatically."
+        description: "HOLD - All versions are blocked before checkout. Do not dispatch."
         required: true
         type: choice
         default: auto
@@ -75,6 +74,10 @@ jobs:
       allowed_release_version: ${{ steps.authenticated-evidence.outputs.allowed_release_version }}
 
     steps:
+      - name: Hold all releases during the 3.0.0 transition
+        shell: pwsh
+        run: throw 'HOLD - All DLLPickle releases are blocked before checkout during the 3.0.0 transition.'
+
       - name: Checkout release candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -417,7 +420,7 @@ jobs:
           "previous_tag=$PreviousTag" >> $env:GITHUB_OUTPUT
           "trigger_source=$TriggerSource" >> $env:GITHUB_OUTPUT
           "release_sha=$ReleaseSha" >> $env:GITHUB_OUTPUT
-          Write-Host "Release SHA (main HEAD at analyze time): $ReleaseSha"
+          Write-Host "Candidate SHA pinned at the authenticated gate: $ReleaseSha"
 
       - name: Display release plan
         if: steps.determine_version.outputs.should_release == 'true'
@@ -432,11 +435,11 @@ jobs:
 
           ### Steps
           1. ✓ Analyzed version requirements
-          2. → Create Git tag (vX.Y.Z) on the current main HEAD
+          2. → Attempt to tag the pinned candidate (vX.Y.Z)
           3. → Build and test
           4. → Stamp release version into the module artifact
-          5. → Create GitHub release
-          6. → Publish to PSGallery
+          5. → Create GitHub Release and ZIP unless an existing Release is detected
+          6. → Attempt Gallery publication unless the version is detected
           "@
 
           Write-Host $summary
@@ -485,7 +488,7 @@ jobs:
           $version = "${{ needs.analyze.outputs.new_version }}"
           $tagName = "v$version"
 
-          Write-Host "Creating tag: $tagName on the current main HEAD (no version-bump commit)"
+          Write-Host "Attempting to tag the pinned candidate as $tagName (no version-bump commit)"
 
           # Tag-driven versioning: tag the existing main HEAD. We intentionally do NOT create or push
           # a version-bump commit; the release version is stamped into the build artifact downstream.
@@ -503,7 +506,7 @@ jobs:
               exit 1
           }
 
-          Write-Host "✓ Tag created: $tagName"
+          Write-Host "Tag push returned success. Verify the remote peeled commit for $tagName."
 
   build-and-test:
     name: Build and Test Module
@@ -654,11 +657,11 @@ jobs:
                   Write-Host "Release $tagName already exists"
                   "exists=true" >> $env:GITHUB_OUTPUT
               } else {
-                  Write-Host "Release $tagName does not exist yet"
+                  Write-Host "Lookup returned no Release for $tagName. Absence is unconfirmed."
                   "exists=false" >> $env:GITHUB_OUTPUT
               }
           } catch {
-              Write-Host "Release $tagName does not exist"
+              Write-Host "Lookup failed for $tagName. Release state unknown."
               "exists=false" >> $env:GITHUB_OUTPUT
           }
 
@@ -848,14 +851,14 @@ jobs:
               $published = Find-Module -Name $env:MODULE_NAME -RequiredVersion $version -ErrorAction SilentlyContinue
 
               if ($published) {
-                  Write-Host "Version $version is already published to PSGallery"
+                  Write-Host "Lookup returned a match for $version. Verify Gallery publication independently."
                   "already_published=true" >> $env:GITHUB_OUTPUT
               } else {
-                  Write-Host "Version $version not found in PSGallery, proceeding with publish"
+                  Write-Host "Module lookup returned no result for $version. Publication may still be attempted."
                   "already_published=false" >> $env:GITHUB_OUTPUT
               }
           } catch {
-              Write-Host "Could not check PSGallery, assuming not published. Error: $_"
+              Write-Host "Gallery state unknown. Publication may still be attempted. Error: $_"
               "already_published=false" >> $env:GITHUB_OUTPUT
           }
 
@@ -918,7 +921,7 @@ jobs:
           $version = "${{ needs.analyze.outputs.new_version }}"
           $tagName = "v$version"
 
-          Write-Host "🔄 Rolling back $tagName due to release failure..."
+          Write-Host "Attempting cleanup for $tagName after a release failure."
 
           # Tag-driven versioning: rollback only deletes the tag (and the GitHub release below).
           # There is no version-bump commit on main to revert, so NO branch history is rewritten
@@ -926,9 +929,9 @@ jobs:
           Write-Host "Deleting tag: $tagName"
           git push origin --delete $tagName 2>$null
           if ($LASTEXITCODE -eq 0) {
-              Write-Host "✓ Tag deleted"
+              Write-Host "Tag deletion command returned success. Verify remote state."
           } else {
-              Write-Host "⚠ Tag not found (may not have been created)"
+              Write-Host "Tag deletion failed. Remote tag state unknown."
           }
 
       - name: Delete GitHub release
@@ -942,31 +945,25 @@ jobs:
 
           Write-Host "Deleting GitHub release: $tagName"
           gh release delete $tagName --yes 2>$null
-          Write-Host "✓ GitHub release deleted (if it existed)"
+          Write-Host "Release deletion attempted. Verify the Release and ZIP independently."
 
       - name: Rollback summary
         shell: pwsh
         run: |
           $summary = @"
-          ## 🚨 Release Failed - Rollback Complete
+          ## Release failure — cleanup status unverified
 
-          **Module:** ${{ env.MODULE_NAME }}
-          **Version:** ${{ needs.analyze.outputs.new_version }}
+          Cleanup targets the tag and GitHub Release for ${{ env.MODULE_NAME }} ${{ needs.analyze.outputs.new_version }}. A deletion can fail even if this job succeeds.
 
-          The release process failed. The following have been rolled back:
+          ### Job results
 
-          - ✓ Git tag deleted
-          - ✓ GitHub release deleted (if created)
+          - Manifest synchronization — ${{ needs.sync-module-manifest.result }}
+          - GitHub Release — ${{ needs.create-release.result }}
+          - Gallery publication — ${{ needs.publish.result }}
 
-          No changes were made to the `main` branch (tag-driven versioning commits nothing to main).
+          **Before recovery**, stop promotion and inspect the logs. Independently verify the remote tag and its peeled commit against the pinned candidate, the GitHub Release and ZIP contents, and the exact Gallery version and package. Cleanup can affect an existing Release and cannot undo Gallery uploads.
 
-          **Build artifacts are preserved** in the workflow run for investigation.
-
-          ### Failed Steps
-          - Create Release: ${{ needs.create-release.result }}
-          - Publish: ${{ needs.publish.result }}
-
-          Please review the failed job logs, address the issue, and retry the release.
+          Reconcile with the maintainer. Obtain explicit approval for destructive cleanup and fresh authorization for a new workflow dispatch. Do not re-run failed jobs with potentially stale evidence. See [Architecture §8.3](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#83-manual-dispatch-and-recovery).
           "@
 
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
@@ -982,37 +979,9 @@ jobs:
       contents: read
 
     steps:
-
-      - name: Generate summary
+      - name: Report the release hold
         shell: pwsh
         run: |
-          $summary = @"
-          ## 🎉 Release Complete
-
-          **Module:** ${{ env.MODULE_NAME }}
-          **Version:** ${{ needs.analyze.outputs.new_version }}
-          **Bump Type:** ${{ needs.analyze.outputs.version_bump }}
-          **Trigger:** ${{ needs.analyze.outputs.trigger_source }}
-
-          ### Workflow Status
-          | Step | Status |
-          |------|--------|
-          | Authenticated Compatibility | ${{ needs.authenticated-release-gate.result }} |
-          | Analyze | ${{ needs.analyze.result }} |
-          | Create Tag | ${{ needs.update-version.result }} |
-          | Build & Test | ${{ needs.build-and-test.result }} |
-          | Sync Manifest | ${{ needs.sync-module-manifest.result }} |
-          | Create Release | ${{ needs.create-release.result }} |
-          | Publish | ${{ needs.publish.result }} |
-          | Rollback | ${{ needs.rollback-on-failure.result }} |
-
-          ### Links
-          - **Release:** https://github.com/${{ github.repository }}/releases/tag/v${{ needs.analyze.outputs.new_version }}
-          - **Gallery:** https://www.powershellgallery.com/packages/${{ env.MODULE_NAME }}/${{ needs.analyze.outputs.new_version }}
-          - **Workflow Run:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-          ---
-          _Released by: @${{ github.actor }}_
-          "@
-
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summary
+          "## DLLPickle publication is on hold for all versions" >> $env:GITHUB_STEP_SUMMARY
+          "Release gate result - ${{ needs.authenticated-release-gate.result }}. A skipped gate did not evaluate a candidate." >> $env:GITHUB_STEP_SUMMARY
+          "Do not dispatch or rerun this workflow. See [release guidance](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)." >> $env:GITHUB_STEP_SUMMARY

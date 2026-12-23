@@ -2,7 +2,7 @@
 
 DLLPickle exists to solve a specific PowerShell assembly-loading problem:
 different modules can ship different versions of the same dependency DLL, but a
-single PowerShell process can only load one assembly identity at a time. In
+single assembly load context binds one version per simple name. In
 practice, this often shows up as authentication failures when connecting to
 multiple Microsoft services in one session.
 
@@ -32,15 +32,17 @@ PowerShell modules:
 
 ## How DLLPickle Works
 
-`Import-DPLibrary` selects a physically isolated DLL directory using both the
+Import exposes commands. Gallery 2.4.0 preloads only from `bin/net8.0` when
+you run `Import-DPLibrary`. In unreleased `main`, that command selects a physically isolated DLL directory using both the
 PowerShell minor and CLR major:
 
 - `bin/net8.0` for PowerShell 7.4 / .NET 8
 - `bin/net9.0` for PowerShell 7.5 / .NET 9
 - `bin/net10.0` for PowerShell 7.6 / .NET 10
 
-The [generated support matrix](generated/Support-Matrix.md) supplies the current
-Microsoft lifecycle and exact CI patch evidence. An unknown or mismatched pair
+The [generated support matrix](generated/Support-Matrix.md) records historical
+lifecycle values and exact CI pins. Check [release eligibility](Architecture.md)
+separately. An unknown or mismatched pair
 fails closed rather than rolling forward to another bundle.
 
 To improve reliability, the loader:
@@ -58,28 +60,18 @@ predictable and diagnosable.
 
 ## The inspection helpers (and Windows PowerShell 5.1)
 
-`Import-DPLibrary` is the *automated* fix, and it needs a declared supported PowerShell/.NET profile
-because it depends on `AssemblyLoadContext`. But DLLPickle also ships a set of
-**inspection helpers** that are deliberately cross-edition:
+Use PowerShell Core 7.4 or later. Windows PowerShell 5.1 installations can
+be inspected from Core without importing DLLPickle into Windows PowerShell.
 
-- `Find-DLLInPSModulePath` — find DLLs across the installed module paths
-  (including `Documents\WindowsPowerShell\Modules`; the all-users WinPS root is
-  auto-seeded when the helper itself runs on 5.1), filtered by product metadata.
-- `Get-ModulesWithDependency` — list installed modules that package a given
-  dependency DLL.
-- `Get-ModulesWithVersionSortedIdentityClient` — compare modules by the
-  `Microsoft.Identity.Client.dll` version they ship.
-- `Get-ModuleImportCandidate` — show which installed module version would import.
-- `Test-DPLibraryConflict` — report known-incompatible module pairs already loaded
-  in the current session.
+- `Find-DLLInPSModulePath` searches valid `PSModulePath` directories by default.
+  Supply `-Path` for other module roots. Known roots help classify scope.
+- `Get-ModulesWithDependency` searches PSResourceGet file-list metadata.
+- `Get-ModuleImportCandidate` estimates which named module would import.
+- `Get-ModulesWithVersionSortedIdentityClient` compares MSAL versions in
+  candidates. Pass module names to both commands.
+- `Test-DPLibraryConflict` checks known conflicts among loaded modules.
 
-These exist so the project charter still helps environments the preloader cannot
-reach. A **Windows PowerShell 5.1** user who hits the same DLL conflict can run
-these helpers from a supported PowerShell session, inspect the current-user Windows
-PowerShell module roots from there, see which installed module ships the newest
-identity DLL, and connect to that service *first* — the same "first one wins"
-idea, applied by hand. The automated preload is the convenience; the manual
-workaround is always available.
+See [Troubleshooting](Troubleshooting.md) for named and explicit-path examples.
 
 ## Dependency Maintenance Automation
 
@@ -179,14 +171,22 @@ private `AssemblyLoadContext` can resolve a consistent copy.
 
 ## Recommended Usage Pattern
 
-Run DLLPickle early in the session, before connecting to service modules:
+Use preload only for a workload you have tested. Start a fresh process and choose one
+of the following approaches. For [#343](Troubleshooting.md), skip both.
 
 ```powershell
-Import-Module DLLPickle
-Import-DPLibrary
+Import-Module DLLPickle -ErrorAction Stop
+$rows = @(Import-DPLibrary -ErrorAction Stop)
+if (!$rows.Count -or $rows.Status -contains 'Failed') {
+    $rows | Where-Object Status -EQ Failed
+    throw 'Check preload failures before importing service modules.'
+}
 ```
 
-For the supported base profile, prefer:
+For ordered service imports on unreleased `main`, use the profile instead. It terminates
+before importing services when preload fails or returns no usable rows. Gallery 2.4.0
+can continue after failed rows. See [profile error handling](DLLPickle/Import-DPBaseProfile.md#description).
+Retry in a fresh process because loaded assemblies and native search path changes can remain.
 
 ```powershell
 Import-Module DLLPickle

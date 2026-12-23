@@ -284,25 +284,56 @@ Describe 'Runtime profile lifecycle enforcement' -Tag 'Unit' {
     It 'uses a release-current live discovery report as fresh lifecycle evidence' {
         $MatrixFixture = Get-TestMatrixFixturePath -Name 'matrix-live-evidence' -EvidenceVerifiedUtc '2026-09-15T00:00:00Z' -LastVerifiedUtc '2026-09-15T00:00:00Z'
         $EvidencePath = Join-Path $TestDrive 'live-lifecycle-evidence.json'
-        @{
-            schemaVersion = 1
-            generatedAtUtc = '2026-09-15T00:00:00Z'
-            patchUpdates = @()
-            newLines = @()
-            lifecycle = @(
-                @{ releaseLine = '7.4'; status = 'Supported' }
-                @{ releaseLine = '7.5'; status = 'Supported' }
-                @{ releaseLine = '7.6'; status = 'Supported' }
+        . (Join-Path $script:RepositoryRoot 'tools/DLLPickle.PowerShellSupportPolicy.ps1')
+        . (Join-Path $script:RepositoryRoot 'tools/DLLPickle.PowerShellSupportReport.ps1')
+        $Matrix = Get-Content $MatrixFixture -Raw | ConvertFrom-Json
+        $Observations = [pscustomobject]@{
+            AsOfUtc = [datetime]'2026-09-15T00:00:00Z'
+            SourceMode = 'Live'
+            Issues = @()
+            Releases = @(
+                foreach ($RuntimeProfile in $Matrix.profiles) {
+                    $Version = $RuntimeProfile.powerShellVersion
+                    [pscustomobject]@{
+                        Version = $Version
+                        ReleaseLine = ([version]$Version).ToString(2)
+                        PublishedAt = [datetime]'2026-08-01T00:00:00Z'
+                        Assets = @(
+                            foreach ($Asset in $Matrix.archiveAssets | Where-Object powerShellVersion -EQ $Version) {
+                                @{ name = $Asset.fileName; digest = "sha256:$($Asset.sha256)"; browser_download_url = $Asset.downloadUrl }
+                            }
+                        )
+                    }
+                }
             )
-            lifecycleDateChanges = @()
-            lifecycleMissingLines = @()
-            undeclaredSupportedLines = @()
-            supportContractReviewRequired = $false
-        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $EvidencePath -Encoding utf8
+            LifecycleRows = @(
+                foreach ($RuntimeProfile in $Matrix.profiles) {
+                    @{ ReleaseLine = ([version]$RuntimeProfile.powerShellVersion).ToString(2); StartDate = '2026-04-01'; EndDate = $RuntimeProfile.lifecycleEndDate }
+                }
+            )
+        }
+        $Evidence = Get-DLLPickleSupportReport -Observations $Observations -TestMatrixPath $MatrixFixture
+        $Evidence | ConvertTo-Json -Depth 20 | Set-Content $EvidencePath
 
         $result = @(& $script:PolicyTestScriptPath -TestMatrixPath $MatrixFixture -Mode Release -AsOfUtc ([datetime]'2026-09-15T00:01:00Z') -LifecycleEvidencePath $EvidencePath -PassThru)
 
         $result | Should -HaveCount 3
+        foreach ($Case in 'duplicate','future','stale','wrong matrix','boolean mode','missing observation','v1','fixture','forged status') {
+            $Bad = $Evidence | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+            switch ($Case) {
+                'duplicate' { $Bad.Lifecycle += $Bad.Lifecycle[0] }
+                'future' { $Bad.Observations.AsOfUtc = '2026-09-16T00:00:00Z' }
+                'stale' { $Bad.Observations.AsOfUtc = '2026-07-01T00:00:00Z' }
+                'wrong matrix' { $Bad.MatrixSha256 = 'a' * 64 }
+                'missing observation' { $Bad.Observations.Releases = @() }
+                'v1' { $Bad.SchemaVersion = 1 }
+                'boolean mode' { $Bad.Observations.SourceMode = $true }
+                'fixture' { $Bad.Observations.SourceMode = 'Fixture' }
+                'forged status' { $Bad.Lifecycle[0].Status = 'Supported' }
+            }
+            $Bad | ConvertTo-Json -Depth 20 | Set-Content $EvidencePath
+            { & $script:PolicyTestScriptPath -TestMatrixPath $MatrixFixture -Mode Release -AsOfUtc '2026-09-15T00:01:00Z' -LifecycleEvidencePath $EvidencePath } | Should -Throw
+        }
     }
 
     It 'rejects general lifecycle evidence dated after the evaluation time' {
@@ -315,7 +346,7 @@ Describe 'Runtime profile lifecycle enforcement' -Tag 'Unit' {
     It 'rejects live discovery evidence with an outstanding support update' {
         $EvidencePath = Join-Path $TestDrive 'outdated-lifecycle-evidence.json'
         @{
-            schemaVersion = 1
+            schemaVersion = 2
             generatedAtUtc = '2026-09-15T00:00:00Z'
             patchUpdates = @(@{ candidateVersion = '7.5.10' })
             newLines = @()
@@ -337,7 +368,7 @@ Describe 'Runtime profile lifecycle enforcement' -Tag 'Unit' {
     It 'rejects live discovery evidence with unresolved support-contract review' {
         $EvidencePath = Join-Path $TestDrive 'support-contract-review-evidence.json'
         @{
-            schemaVersion = 1
+            schemaVersion = 2
             generatedAtUtc = '2026-09-15T00:00:00Z'
             patchUpdates = @()
             newLines = @()
@@ -354,5 +385,79 @@ Describe 'Runtime profile lifecycle enforcement' -Tag 'Unit' {
 
         { & $script:PolicyTestScriptPath -Mode Release -AsOfUtc ([datetime]'2026-09-15T00:01:00Z') -LifecycleEvidencePath $EvidencePath } |
             Should -Throw '*not release-current*support-contract review required*'
+    }
+}
+
+# Design examples only. Nothing reads these records in discovery or in the loader.
+Describe 'Future support decision fixtures' -Tag 'Unit' {
+    BeforeAll {
+        function Test-DecisionFixture {
+            param($Record, [datetime]$At, [switch]$TriggerChanged)
+            foreach ($Field in 'Line','Owner','Reason','Approval','Evidence','Trigger') {
+                if ([string]::IsNullOrWhiteSpace($Record[$Field])) { return $false }
+            }
+            if ($Record.EvidenceDate -isnot [datetime] -or $Record.EvidenceDate -gt $At -or !$Record.Justification) { return $false }
+            if (!$Record.Expires -or !$Record.Reviewed -or $TriggerChanged -or $Record.Reviewed -gt $At -or $At -ge $Record.Expires) { return $false }
+            switch ($Record.Kind) {
+                'Provisional' { return $At -lt $Record.Reviewed.AddDays(30) }
+                'Hosted' { return [bool]($Record.Service -and $Record.Ceiling -and $Record.Migration -and $Record.Evidence -like 'https://learn.microsoft.com/*') }
+                'Minimum' {
+                    $Proof = ($Record.Reason -eq 'Security' -and $Record.Advisory) -or
+                        ($Record.Reason -eq 'Compatibility' -and $Record.Reproduction)
+                    return $Proof -and
+                        $Record.FirstSafe -match '^\d+\.\d+\.\d+$' -and
+                        ([version]$Record.FirstSafe).ToString(2) -eq $Record.Line
+                }
+                default { return $false }
+            }
+        }
+    }
+    It 'requires explicit, unexpired and scoped decisions without enabling a policy override' {
+        $Start = [datetime]'2026-12-01T00:00:00Z'
+        $Decision = @{
+            Kind = 'Provisional'
+            Line = '7.7'
+            Owner = 'fixture owner'
+            Approval = 'fixture reference'
+            Reason = 'GA without lifecycle date'
+            Evidence = 'https://learn.microsoft.com/en-us/azure/azure-functions/functions-versions'
+            EvidenceDate = $Start
+            Justification = 'Example fixture for a reviewed migration'
+            Trigger = 'Source changes'
+            Reviewed = $Start
+            Expires = $Start.AddDays(45)
+        }
+        Test-DecisionFixture $Decision $Start.AddDays(29) | Should -BeTrue
+        Test-DecisionFixture $Decision $Start.AddDays(30) | Should -BeFalse
+        Test-DecisionFixture $Decision $Start -TriggerChanged | Should -BeFalse
+        foreach ($Key in 'Owner','Approval','Evidence','Reason','Trigger','Line','Expires','Justification','EvidenceDate') {
+            $Invalid = $Decision.Clone()
+            $Invalid.Remove($Key)
+            Test-DecisionFixture $Invalid $Start | Should -BeFalse
+        }
+        $Decision.Kind = 'Hosted'
+        $Decision.Migration = 'Move to a supported plan'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Ceiling = 'Example service limited to this line'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Service = 'Example service'
+        Test-DecisionFixture $Decision $Start | Should -BeTrue
+        $Decision.Remove('Migration')
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Migration = 'Move to a supported plan'
+        Test-DecisionFixture $Decision $Decision.Expires | Should -BeFalse
+        $Decision.Kind = 'Minimum'
+        $Decision.FirstSafe = '7.7.1'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Reason = 'Security'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Advisory = 'example security advisory'
+        Test-DecisionFixture $Decision $Start | Should -BeTrue
+        $Decision.Reason = 'Compatibility'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
+        $Decision.Reproduction = 'fixture showing failure one patch earlier'
+        Test-DecisionFixture $Decision $Start | Should -BeTrue
+        $Decision.FirstSafe = '7.6.11'
+        Test-DecisionFixture $Decision $Start | Should -BeFalse
     }
 }

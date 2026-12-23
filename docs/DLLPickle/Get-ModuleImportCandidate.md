@@ -13,7 +13,7 @@ title: Get-ModuleImportCandidate
 
 ## SYNOPSIS
 
-Reports the version, path, and scope that would be imported for a given module name.
+Estimates the import candidate for a given module name.
 
 ## SYNTAX
 
@@ -29,31 +29,48 @@ None.
 
 ## DESCRIPTION
 
-Searches PSModulePath in order to determine which version of a module would be imported
-by Import-Module, mimicking PowerShell's module resolution logic.
+On unreleased main, each distinct name selects the highest available module
+version in the first eligible `PSModulePath` root containing a usable installation.
+Only absolute roots are considered. The module directory and optional version
+directory must be real directories under that root. Linked installations are
+excluded. Missing or unusable candidates produce a nonterminating error.
+Use `-ErrorAction Stop` to stop on the first error.
+
+In 2.4.0 a name lookup can return copies outside the chosen root. Check the
+actual loaded copy with `Get-Module -Name Pester | Select-Object Version, Path`.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
+```powershell
 Get-ModuleImportCandidate -Name "Pester"
-Gets the effective module information for Pester from any scope.
+```
+
+Estimates the Pester import candidate across module paths.
 
 ### EXAMPLE 2
 
-Get-ModuleImportCandidate "PSReadLine" -Scope CurrentUser
-Gets the effective module information for PSReadLine only from the CurrentUser scope.
+```powershell
+Get-ModuleImportCandidate -Name "PSReadLine" -Scope CurrentUser |
+    Select-Object Name, Version, Path
+```
+
+Restricts the estimate to known current-user roots on unreleased main.
 
 ### EXAMPLE 3
 
+```powershell
 "Pester", "PSReadLine" | Get-ModuleImportCandidate
-Gets the effective module information for multiple modules from any scope.
+```
+
+Checks multiple names from the pipeline.
 
 ## PARAMETERS
 
 ### -Name
 
-The name or array of names of the module to check.
+Literal module names as an array or strings from the pipeline.
 
 ```yaml
 Type: System.String[]
@@ -74,7 +91,12 @@ HelpMessage: ''
 
 ### -Scope
 
-Limits the search to modules installed for the CurrentUser, AllUsers, or Any (default) scope.
+On unreleased main, `CurrentUser` and `AllUsers` restrict selection to known
+per-user and shared module roots respectively. The default `Any` also searches
+custom roots classified as `Unknown`. Check `ModuleBase` to identify the installation.
+Directory names in a search root must match the known path's case, even on
+case-insensitive volumes. A case difference makes the scope `Unknown`.
+Windows drive-letter case is ignored.
 
 ```yaml
 Type: System.String
@@ -89,7 +111,10 @@ ParameterSets:
   ValueFromPipelineByPropertyName: false
   ValueFromRemainingArguments: false
 DontShow: false
-AcceptedValues: []
+AcceptedValues:
+- CurrentUser
+- AllUsers
+- Any
 HelpMessage: ''
 ```
 
@@ -108,15 +133,11 @@ Module names supplied through the `Name` parameter or from the pipeline.
 
 ## OUTPUTS
 
-### A full [System.Management.Automation.PSModuleInfo] object with a Scope and custom type name (DLLPickle.ModuleImportCandidate) added
+### System.Management.Automation.PSModuleInfo
 
-The effective module candidate that Import-Module would load for each requested
-name, plus an added `Scope` property.
-
-### System.Management.Automation.PSObject
-
-Equivalent to a decorated `PSModuleInfo` object for output formatting and
-downstream pipeline use.
+Each estimate has an added `Scope` property and the type name
+`DLLPickle.ModuleImportCandidate`. The default view shows name, module version,
+scope and module base on unreleased main.
 
 ## NOTES
 

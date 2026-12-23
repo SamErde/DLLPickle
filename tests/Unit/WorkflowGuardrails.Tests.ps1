@@ -144,6 +144,84 @@ Describe 'Dependabot major-version draft-PR flow' -Tag 'Unit' {
     }
 }
 
+Describe 'Temporary all-version release hold' -Tag 'Unit' {
+    BeforeAll {
+        # Check the known job layout without adding a YAML dependency to the offline scanner.
+        $Jobs = [ordered]@{}
+        $JobText = ($ReleaseWorkflow -replace '\r', '') -split '(?m)^jobs:\n'
+        foreach ($Block in ($JobText[1] -split '(?m)(?=^  [^#\s])')) {
+            if ($Block.Trim()) {
+                $Id, $Body = $Block -split ":\n", 2
+                $Jobs.Add($Id.Trim(), $Body.TrimEnd())
+            }
+        }
+    }
+
+    It 'terminates unconditionally before checkout for either eligible event' {
+        $JobText.Count | Should -Be 2
+        $Gate = $Jobs['authenticated-release-gate']
+        $Gate | Should -Match '(?m)^    permissions:\n      actions: read\n      contents: read\n\n'
+        $Gate | Should -Not -Match '(?m)^    (continue-on-error|needs|uses):'
+        $Steps = $Gate -split '(?m)^    steps:\n'
+        $Steps.Count | Should -Be 2
+        # Every later gate step must use the implicit success condition. Reject flow-style
+        # steps, quoted keys and alternate spacing instead of overlooking an always() step.
+        $Steps[1] | Should -Not -Match '(?m)^      (?!  |#|$|- name: )'
+        $Steps[1] | Should -Not -Match '(?m)^        (?![ #]|$|(?:shell|run|uses|id|with|env):(?: |$))'
+        $First = ($Steps[1] -split '\n      - ', 2)[0]
+        $First.TrimEnd() | Should -BeExactly @'
+      - name: Hold all releases during the 3.0.0 transition
+        shell: pwsh
+        run: throw 'HOLD - All DLLPickle releases are blocked before checkout during the 3.0.0 transition.'
+'@.Replace([string][char]13, '')
+    }
+
+    It 'keeps every release job behind the gate and rollback limited to downstream failures' {
+        $Expected = [ordered]@{
+            'authenticated-release-gate' = ''
+            analyze = 'authenticated-release-gate'
+            'update-version' = 'analyze'
+            'build-and-test' = '[analyze, update-version]'
+            'sync-module-manifest' = '[analyze, update-version, build-and-test]'
+            'create-release' = '[analyze, update-version, build-and-test, sync-module-manifest]'
+            publish = '[analyze, build-and-test, create-release, sync-module-manifest]'
+            'rollback-on-failure' = '[analyze, update-version, build-and-test, create-release, publish, sync-module-manifest]'
+            summary = '[authenticated-release-gate, analyze, update-version, build-and-test, create-release, publish, rollback-on-failure, sync-module-manifest]'
+        }
+        $Eligible = "github.repository_owner == 'SamErde' && ( github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true) )"
+        $Conditions = @{
+            'authenticated-release-gate' = $Eligible
+            analyze = $Eligible
+            'update-version' = "needs.analyze.outputs.should_release == 'true'"
+            'rollback-on-failure' = "failure() && ( needs.create-release.result == 'failure' || needs.publish.result == 'failure' || needs.sync-module-manifest.result == 'failure' )"
+            summary = 'always()'
+        }
+
+        $Jobs.Keys | Should -BeExactly $Expected.Keys
+        foreach ($Id in $Jobs.Keys) {
+            # A missing condition is safe only when all job keys use the recognized block layout.
+            $Jobs[$Id] | Should -Not -Match '(?m)^    (?![ #]|$|(?:name|runs-on|timeout-minutes|uses|needs|if): \S|(?:permissions|outputs|steps|with|environment):$)'
+            $Needs = [regex]::Match($Jobs[$Id], '(?m)^    needs: (.+)$').Groups[1].Value
+            $Needs | Should -BeExactly $Expected[$Id] -Because "$Id must keep its release dependencies"
+            $Condition = [regex]::Match($Jobs[$Id], '(?m)^    if: (.+(?:\n(?: {5,}.*| *$))*)').Groups[1].Value.TrimEnd()
+            ($Condition -replace '^\|\s*' -replace '\s+', ' ') | Should -BeExactly ([string]$Conditions[$Id]) -Because "$Id must keep its failure and skip behavior"
+        }
+    }
+
+    It 'limits the always-running summary to reporting the hold and actual gate result' {
+        $Summary = $Jobs['summary']
+        $Summary | Should -Match '(?m)^    permissions:\n      contents: read\n\n    steps:'
+        ($Summary -split '(?m)^    steps:\n')[1] | Should -BeExactly @'
+      - name: Report the release hold
+        shell: pwsh
+        run: |
+          "## DLLPickle publication is on hold for all versions" >> $env:GITHUB_STEP_SUMMARY
+          "Release gate result - ${{ needs.authenticated-release-gate.result }}. A skipped gate did not evaluate a candidate." >> $env:GITHUB_STEP_SUMMARY
+          "Do not dispatch or rerun this workflow. See [release guidance](https://github.com/SamErde/DLLPickle/blob/main/docs/Architecture.md#81-release-sequence)." >> $env:GITHUB_STEP_SUMMARY
+'@.Replace([string][char]13, '')
+    }
+}
+
 Describe 'Release publish gating guardrails' -Tag 'Unit' {
     It 'requires protected exact-commit or narrowly bounded manual evidence before publication' {
         $ReleaseWorkflow | Should -Match '(?ms)^  authenticated-release-gate:\s+name: Require Authenticated Compatibility'
@@ -277,11 +355,30 @@ Describe 'PowerShell support lifecycle workflow guardrails' -Tag 'Unit' {
         $lifecycleWorkflow | Should -Match '(?ms)Discover servicing and support-contract updates.*?GH_TOKEN: \$\{\{ github\.token \}\}'
     }
 
+    It 'separates read-only verification from trusted main publication' {
+        $Workflow = Get-Content -LiteralPath $LifecycleWorkflowPath -Raw
+        $Validation, $Publication = $Workflow -split '(?m)^  publish-patch-proposal:'
+        $Validation | Should -Not -Match 'contents: write|issues: write|pull-requests: write|secrets\.APP'
+        $Validation | Should -Match 'Scheduled -LifecycleEvidencePath'
+        $Validation | Should -Match 'merge-multiple: false'
+        $Validation | Should -Match 'CandidateSha256'
+        $Validation | Should -Match 'ArchiveSha256'
+        $Validation | Should -Match "(?m)^    if: .*policy_current == 'true'.*has_patch == 'true'"
+        ([regex]::Matches($Publication, "(?m)^    if: .*success\(\).*!cancelled\(\).*github.ref == 'refs/heads/main'")).Count | Should -Be 2
+        ([regex]::Matches($Publication, 'Main -ne \$env:GITHUB_SHA')).Count | Should -BeGreaterOrEqual 2
+        $Publication | Should -Match 'Unexpected proposal paths'
+        $Publication | Should -Match 'gh api --paginate .*pulls\?state=all'
+        $Publication | Should -Match '(?s)git ls-remote --heads.*?\$BranchName-retry-\$env:GITHUB_RUN_ID-\$env:GITHUB_RUN_ATTEMPT'
+        ([regex]::Matches($Publication, '(?m)^\s+Assert-CurrentMain\s*\r?\n\s+(git push|& gh @Arguments|gh issue (create|comment|reopen))')).Count | Should -Be 5
+        $Publication | Should -Not -Match 'git push[^\r\n]*--force'
+        $Publication | Should -Match '(?s)support-contract-warning:.*lifecycle-policy-gate:.*DISCOVERY_RESULT.*LIFECYCLE_POLICY_CURRENT'
+    }
+
     It 'keeps discovery read-only and scopes repository writes to fingerprinted publication jobs' {
         $lifecycleWorkflow = Get-Content -LiteralPath $LifecycleWorkflowPath -Raw
 
         $lifecycleWorkflow | Should -Match '(?ms)^permissions:\s+contents: read\s*$'
-        $lifecycleWorkflow | Should -Match '(?ms)^  finalize-patch-proposal:.*?permissions:\s+contents: write\s+pull-requests: write'
+        $lifecycleWorkflow | Should -Match '(?ms)^  publish-patch-proposal:.*?permissions:\s+contents: write\s+pull-requests: write'
         $lifecycleWorkflow | Should -Match '(?ms)^  support-contract-warning:.*?permissions:\s+contents: read\s+issues: write'
         $lifecycleWorkflow | Should -Match "(?m)^    if: .*needs\.discover\.outputs\.support_review == 'true'.*github\.event_name == 'schedule' \|\| inputs\.publish"
         $lifecycleWorkflow | Should -Match ([regex]::Escape('automation/powershell-patch-$($Fingerprint.Substring(0, 16))'))

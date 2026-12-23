@@ -13,7 +13,7 @@ title: Get-ModulesWithVersionSortedIdentityClient
 
 ## SYNOPSIS
 
-Get a list of modules with the MSAL, and which versions each have packaged.
+Lists modules by the version of Microsoft.Identity.Client.dll they bundle.
 
 ## SYNTAX
 
@@ -29,20 +29,48 @@ None.
 
 ## DESCRIPTION
 
-Get a list of modules with the MSAL, and which versions each have packaged.
+On unreleased main, searches each distinct estimated import candidate for
+`Microsoft.Identity.Client.dll` (MSAL). It compares file versions numerically,
+so 6.10 ranks above 6.9. Linked files and directory links are excluded.
+Missing candidates or candidates with only unusable versions produce
+nonterminating errors. Other candidates still contribute results unless you
+use `-ErrorAction Stop`. Use `-Verbose` to identify candidates without MSAL
+and see the path of each file skipped for an unusable version.
+
+**In 2.4.0**, confirm that `Get-ModuleImportCandidate` finds a valid folder for
+every name first. Mixing installed and missing names can search the current
+directory and report an unrelated DLL. Pass all confirmed names in one array.
+When a candidate contains several files, check the versions on disk because
+2.4.0 can compare them as text.
 
 ## EXAMPLES
 
 ### EXAMPLE 1
 
+```powershell
 Get-ModulesWithVersionSortedIdentityClient -Name 'Az.Accounts','ExchangeOnlineManagement'
-This will return a list of modules ordered by the version of 'Microsoft.Identity.Client.dll'.
+```
+
+Lists matching candidates by DLL file version, highest first.
+
+### EXAMPLE 2
+
+```powershell
+$pair = @(
+    [pscustomobject]@{ Name = 'Az.Accounts' }
+    [pscustomobject]@{ Name = 'ExchangeOnlineManagement' }
+)
+$pair | Get-ModulesWithVersionSortedIdentityClient
+```
+
+On unreleased main this compares both names together. In 2.4.0 use
+`Get-ModulesWithVersionSortedIdentityClient -Name $pair.Name` after checking the candidates.
 
 ## PARAMETERS
 
 ### -Name
 
-Name of the module.
+One or more literal module names to compare.
 
 ```yaml
 Type: System.String[]
@@ -58,7 +86,7 @@ ParameterSets:
   ValueFromRemainingArguments: false
 DontShow: false
 AcceptedValues: []
-HelpMessage: ''
+HelpMessage: Enter literal module names to compare.
 ```
 
 ### CommonParameters
@@ -70,19 +98,27 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ## INPUTS
 
-### System.String[]
+### System.Object
 
-Module names to evaluate. Supply values via the `-Name` parameter, or by piping
-objects that have a `Name` property. Plain string pipeline input is not supported.
+Objects bind by their `Name` property. Candidates are resolved again by name,
+even when input objects include paths. Plain strings do not bind from the pipeline.
+Avoid multiple pipeline records in 2.4.0 because they can cause an `Add` error
+and duplicate or incomplete results.
 
 ## OUTPUTS
 
 ### System.Management.Automation.PSCustomObject
 
-Returns objects with `Name`, `ModuleBase`, `ModuleVersion`, and `DLLVersion`,
-sorted by `DLLVersion` descending.
+Unreleased main returns one row per candidate with a usable file version.
+`Name` and `ModuleBase` are strings. `ModuleVersion` identifies the module and
+`DLLVersion` is the highest usable MSAL file version. Both are `System.Version`.
+Rows sort by descending `DLLVersion`, then ascending `Name` and `ModuleBase`.
+Candidates without a matching file produce no row.
 
 ## NOTES
+
+This is evidence about installed files. It cannot predict which assembly will
+load, establish a safe import order or guarantee a successful connection.
 
 ## RELATED LINKS
 
