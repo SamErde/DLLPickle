@@ -6,7 +6,9 @@ function Get-DPModulePathScope {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Path
+        [string]$Path,
+
+        [switch]$IncludeDescendants
     )
 
     $CurrentUser = @(
@@ -48,11 +50,15 @@ function Get-DPModulePathScope {
         $Full
     }
     $Location = & $Normalize $Path
-    foreach ($Root in $CurrentUser) {
-        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'CurrentUser' }
-    }
-    foreach ($Root in $AllUsers) {
-        if ($Location.Equals((& $Normalize $Root), [StringComparison]::Ordinal)) { return 'AllUsers' }
+    foreach ($Group in 'CurrentUser', 'AllUsers') {
+        $Roots = if ($Group -eq 'CurrentUser') { $CurrentUser } else { $AllUsers }
+        foreach ($Root in $Roots) {
+            $Base = & $Normalize $Root
+            if ($Location.Equals($Base, [StringComparison]::Ordinal)) { return $Group }
+            if ($IncludeDescendants -and $Location.StartsWith($Base + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal)) {
+                return $Group
+            }
+        }
     }
     return 'Unknown'
 }

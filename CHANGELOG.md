@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#398](https://github.com/SamErde/DLLPickle/issues/398) changes
+  [Find-DLLInPSModulePath](docs/DLLPickle/Find-DLLInPSModulePath.md).
+  Explicit `-FileName` searches without a product filter. Add
+  `-ProductName 'Microsoft Identity'` to restore the earlier filter.
+  The bare search is unchanged. Overlapping roots report each path once.
+  `-NewestVersion` groups by actual filename and retains every highest numeric
+  tie. Names without numeric versions produce warnings instead of winners.
+  The table now shows `FileVersion` and `FullName`. `ParsedFileVersion` adds
+  a typed version alongside the original text. Scope follows recognized
+  roots and their descendants. Explicit roots can use directory
+  aliases. The search skips file and directory links during recursion.
+
 - Added [Get-DPModuleDll](docs/DLLPickle/Get-DPModuleDll.md) to compare
   individual DLL files in selected installations. The MSAL summary
   `Get-ModulesWithVersionSortedIdentityClient` is deprecated and remains

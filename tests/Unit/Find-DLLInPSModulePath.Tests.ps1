@@ -8,7 +8,13 @@
     if (Get-Module -Name $ModuleName -ErrorAction 'SilentlyContinue') {
         Remove-Module -Name $ModuleName -Force
     }
-    Import-Module $PathToManifest -Force
+    $OriginalPath = $env:PSModulePath
+    try {
+        $env:PSModulePath = $TestDrive
+        Import-Module $PathToManifest -Force -ErrorAction Stop
+    } finally {
+        $env:PSModulePath = $OriginalPath
+    }
     #-------------------------------------------------------------------------
 
     # Create test environment
@@ -76,6 +82,288 @@
 }
 
 Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
+    It 'finds exact filenames without product metadata and excludes sidecars and excluded directories' {
+        $null = New-Item -ItemType File -Path "$script:MockDLLPath1.config"
+        $Rows = @(Find-DLLInPSModulePath -Path $TestModulePath -FileName 'Microsoft.Identity.Test.dll' -ErrorAction Stop)
+        $Rows.Count | Should -Be 2
+        $Rows.FullName | Should -Be @($script:MockDLLPath1, $script:MockDLLPath2)
+        $Pattern = @(Find-DLLInPSModulePath -Path $TestModulePath -FileName '*.dll' -ErrorAction Stop)
+        $Pattern.Count | Should -Be 3
+        $Pattern.FullName | Should -Contain $script:MockDLLPath3
+    }
+
+    It 'reports only active search criteria when filename searches have no matches' {
+        $Trace = Find-DLLInPSModulePath -Path $TestModulePath -FileName 'Missing*.dll' -Verbose -WarningVariable Warnings -WarningAction SilentlyContinue -ErrorAction Stop 4>&1
+        $Warnings.Count | Should -Be 1
+        $Warnings[0].Message | Should -Match 'Missing\*\.dll'
+        (@($Trace) + $Warnings | Out-String) | Should -Not -Match 'ProductName|Microsoft Identity'
+    }
+
+    It 'resolves literal relative and PSDrive roots once and attributes overlapping searches to the nearest directory' {
+        $Parent = [IO.Directory]::CreateDirectory("$TestDrive/[base]").FullName
+        $Child = [IO.Directory]::CreateDirectory("$Parent/Module").FullName
+        $Dll = [IO.Path]::Combine($Child, 'local.dll')
+        [IO.File]::WriteAllText($Dll, '')
+        Push-Location -LiteralPath $TestDrive
+        try {
+            foreach ($Paths in @(@('./[base]', 'TestDrive:/[base]/Module', $Child), @($Child, $Parent))) {
+                $Rows = @(Find-DLLInPSModulePath -Path $Paths -FileName local.dll -ErrorAction Stop -WarningAction Stop)
+                $Rows.Count | Should -Be 1
+                $Rows[0].FullName | Should -BeExactly $Dll
+                $Rows[0].ModuleRoot | Should -BeExactly $Child
+                $Rows[0].PathScope | Should -Be Unknown
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    It 'keeps unknown versions in inventory and warns for unrankable names without losing numeric zero' {
+        Mock Get-ChildItem -ModuleName DLLPickle {
+            foreach ($Item in @($script:MockDLLPath1, $script:MockDLLPath2, $script:MockDLLPath3)) {
+                [pscustomobject]@{
+                    UnixStat      = @{ ItemType = 'File' }
+                    Name          = [IO.Path]::GetFileName($Item)
+                    FullName      = $Item
+                    DirectoryName = [IO.Path]::GetDirectoryName($Item)
+                    VersionInfo   = if ($Item -eq $script:MockDLLPath2) {
+                        @{ FileVersion = '0.0.0.0' }
+                    } elseif ($Item -eq $script:MockDLLPath1) {
+                        @{ FileVersion = 'invalid' }
+                    }
+                }
+            }
+        }
+        $Files = @(Find-DLLInPSModulePath -Path $TestModulePath -FileName '*.dll' -ErrorAction Stop)
+        $Files.Count | Should -Be 3
+        $Files[0].FileVersion | Should -BeExactly 'invalid'
+        $Files[0].ParsedFileVersion | Should -BeNullOrEmpty
+        $Files[2].VersionInfo | Should -BeNullOrEmpty
+        $Rows = @(Find-DLLInPSModulePath -Path $TestModulePath -FileName '*.dll' -NewestVersion -WarningVariable Warnings -ErrorAction Stop)
+        $Rows.Count | Should -Be 1
+        $Rows[0].FullName | Should -BeExactly $script:MockDLLPath2
+        $Warnings.Count | Should -Be 1
+        $Warnings[0].Message | Should -Match 'OtherProduct\.dll.*without -NewestVersion'
+    }
+
+    It 'reads only regular files without following links or blocking on Unix FIFOs' {
+        $Root = [IO.Directory]::CreateDirectory("$TestDrive/pipes").FullName
+        $Outside = [IO.Directory]::CreateDirectory("$TestDrive/outside").FullName
+        [IO.File]::WriteAllText("$Root/regular.dll", '')
+        [IO.File]::WriteAllText("$Outside/outside.dll", '')
+        if (!$IsWindows) {
+            $Literal = [IO.Directory]::CreateDirectory("$Root/literal\folder")
+            [IO.File]::WriteAllText("$($Literal.FullName)/literal.dll", '')
+            & mkfifo "$Root/pipe.dll" "$($Literal.FullName)/pipe.dll"
+            $LASTEXITCODE | Should -Be 0
+            $null = [IO.File]::CreateSymbolicLink("$Root/link.dll", "$Root/pipe.dll")
+            $null = [IO.Directory]::CreateSymbolicLink("$Root/linked", $Outside)
+        } else {
+            $null = New-Item -ItemType Junction -Path "$Root/linked" -Target $Outside
+        }
+
+        $Start = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
+        $Start.UseShellExecute = $false
+        $Start.Environment['DP_TEST_MANIFEST'] = $PathToManifest.Path
+        $Start.Environment['DP_TEST_ROOT'] = $Root
+        $Start.ArgumentList.Add('-NoProfile')
+        $Start.ArgumentList.Add('-NonInteractive')
+        $Start.ArgumentList.Add('-Command')
+        $Start.ArgumentList.Add(@'
+$ErrorActionPreference = 'Stop'
+function global:Invoke-RestMethod { throw 'Offline test' }
+$env:PSModulePath = $env:DP_TEST_ROOT
+Import-Module $env:DP_TEST_MANIFEST -Force
+$PSDefaultParameterValues['Get-ChildItem:FollowSymlink'] = $true
+$Rows = @(Find-DLLInPSModulePath -Path $env:DP_TEST_ROOT -FileName '*.dll')
+if ($Rows.FullName -cnotcontains [IO.Path]::Combine($env:DP_TEST_ROOT, 'regular.dll')) { exit 2 }
+if ($IsWindows) {
+    if ($Rows.Count -ne 1) { exit 3 }
+} else {
+    if ($Rows.Count -ne 2 -or $Rows.FullName -cnotcontains "$env:DP_TEST_ROOT/literal\folder/literal.dll") { exit 4 }
+}
+'@)
+        $Child = [Diagnostics.Process]::Start($Start)
+        try {
+            $Child.WaitForExit(120000) | Should -BeTrue -Because 'reading FIFO metadata can block indefinitely'
+            $Child.ExitCode | Should -Be 0
+        } finally {
+            if (!$Child.HasExited) {
+                $Child.Kill($true)
+                $null = $Child.WaitForExit(5000)
+            }
+            $Child.Dispose()
+            if ($IsWindows) {
+                [IO.Directory]::Delete("$Root/linked")
+            } else {
+                $Literal.Delete($true)
+            }
+        }
+    }
+
+    It 'honors a selected root through a directory alias without descending into other links' {
+        $Real = [IO.Directory]::CreateDirectory("$TestDrive/real/nested").FullName
+        [IO.File]::WriteAllText("$Real/under.dll", '')
+        $Rows = @(Find-DLLInPSModulePath -Path $Real -FileName under.dll -ErrorAction Stop)
+        $Rows.Count | Should -Be 1
+        $Rows[0].FullName | Should -BeExactly (Join-Path $Real under.dll)
+        $Link = Join-Path $TestDrive linked
+        if ($IsWindows) {
+            $null = New-Item -ItemType Junction -Path $Link -Target "$TestDrive/real"
+        } else {
+            $null = [IO.Directory]::CreateSymbolicLink($Link, "$TestDrive/real")
+        }
+        try {
+            foreach ($Search in $Link, "$Link/nested") {
+                $Selected = @(Find-DLLInPSModulePath -Path $Search -FileName under.dll -WarningAction Stop -ErrorAction Stop)
+                $Selected.Count | Should -Be 1
+                $Selected[0].FullName | Should -BeExactly ([IO.Path]::Combine($Link, 'nested', 'under.dll'))
+                $Selected[0].ModuleRoot | Should -BeExactly ([IO.Path]::GetFullPath($Search))
+            }
+        } finally {
+            [IO.Directory]::Delete($Link)
+        }
+    }
+
+    It 'keeps literal search roots separate from wildcard and separator lookalikes' {
+        $Names = @('base[1]')
+        if (!$IsWindows) { $Names += 'base*', 'base?', 'base\1' }
+        foreach ($Name in $Names) {
+            $Exact = [IO.Directory]::CreateDirectory("$TestDrive/$Name").FullName
+            $Other = [IO.Directory]::CreateDirectory("$TestDrive/base1").FullName
+            $Nested = [IO.Directory]::CreateDirectory("$TestDrive/base/1").FullName
+            try {
+                foreach ($Folder in $Exact, $Other, $Nested) {
+                    [IO.File]::WriteAllText("$Folder/fixture.dll", '')
+                }
+                $Rows = @(Find-DLLInPSModulePath -Path $Exact -FileName fixture.dll -ErrorAction Stop -WarningAction Stop)
+                $Rows.Count | Should -Be 1
+                $Rows[0].FullName | Should -BeExactly ([IO.Path]::Combine($Exact, 'fixture.dll'))
+                $Rows[0].ModuleRoot | Should -BeExactly $Exact
+            } finally {
+                [IO.Directory]::Delete($Exact, $true)
+            }
+        }
+    }
+
+    It 'shows finder help and file version columns without formatting away pipeline properties' {
+        $Output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command {
+            param($Manifest, $Root)
+            $ErrorActionPreference = 'Stop'
+            function global:Invoke-RestMethod { throw 'Offline test' }
+            $env:PSModulePath = $Root, "$PSHOME/Modules" -join [IO.Path]::PathSeparator
+            Import-Module $Manifest -Force
+            $Row = Find-DLLInPSModulePath -FileName OtherProduct.dll
+            $Help = Get-Help DLLPickle\Find-DLLInPSModulePath -Full
+            [pscustomobject]@{
+                Help       = $Help.Description.Text -join ' '
+                View       = $Row | Out-String -Width 400
+                Source     = (Get-Command Find-DLLInPSModulePath).Module.ModuleBase
+                Properties = $Row.PSObject.Properties.Name
+            } | ConvertTo-Json -Compress
+        } -Args $PathToManifest.Path, $TestModulePath
+        $LASTEXITCODE | Should -Be 0
+        $Report = $Output | ConvertFrom-Json
+        $Report.Source | Should -BeExactly (Split-Path $PathToManifest.Path)
+        $Report.Properties | Should -Contain 'ProductVersion'
+        $Report.Properties | Should -Contain 'ParsedFileVersion'
+        $Report.View | Should -Match 'FileName\s+FileVersion\s+PathScope\s+FullName'
+        $Report.View | Should -Match ([regex]::Escape($script:MockDLLPath3))
+        $Report.Help | Should -Match 'Microsoft Identity'
+        $Report.Help | Should -Match 'without.*product'
+        $Report.Help | Should -Match 'tied'
+    }
+
+    It 'orders equal internal names by ordinal full path independently of root order' {
+        $Lower = [IO.Directory]::CreateDirectory("$TestDrive/alpha").FullName
+        $Upper = [IO.Directory]::CreateDirectory("$TestDrive/Zulu").FullName
+        [IO.File]::WriteAllText("$Lower/order.dll", '')
+        [IO.File]::WriteAllText("$Upper/order.dll", '')
+        $Expected = @((Join-Path $Upper order.dll), (Join-Path $Lower order.dll))
+        foreach ($Search in @(@($Lower, $Upper), @($Upper, $Lower))) {
+            $Rows = @(Find-DLLInPSModulePath -Path $Search -FileName order.dll -ErrorAction Stop)
+            $Rows.FullName | Should -BeExactly $Expected
+        }
+    }
+
+    It 'ignores inherited enumeration filters and depth when searching by filename' {
+        $Rows = @(& (Get-Module DLLPickle) {
+                param($Root)
+                $PSDefaultParameterValues = @{
+                    'Get-ChildItem:Depth'  = 0
+                    'Get-ChildItem:Filter' = '*.txt'
+                }
+                Find-DLLInPSModulePath -Path $Root -FileName 'Microsoft.Identity.Test.dll' -ErrorAction Stop
+            } $TestModulePath)
+        $Rows.Count | Should -Be 2
+        $Rows.FullName | Should -BeExactly @($script:MockDLLPath1, $script:MockDLLPath2)
+    }
+
+    It 'distinguishes relative Unix backslashes from nested paths and preserves ordinary PowerShell paths' {
+        $Nested = [IO.Directory]::CreateDirectory("$TestDrive/lib/1").FullName
+        [IO.File]::WriteAllText("$Nested/nested.dll", '')
+        Push-Location -LiteralPath $TestDrive
+        try {
+            $Rows = @(Find-DLLInPSModulePath -Path '.\lib\1' -FileName '*.dll' -ErrorAction Stop)
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly (Join-Path $Nested nested.dll)
+            if (!$IsWindows) {
+                $Literal = [IO.Directory]::CreateDirectory("$TestDrive/lib\1")
+                [IO.File]::WriteAllText("$($Literal.FullName)/literal.dll", '')
+                $Rows = @(Find-DLLInPSModulePath -Path './lib\1' -FileName '*.dll' -ErrorAction Stop)
+                $Rows.Count | Should -Be 1
+                $Rows[0].FullName | Should -BeExactly "$($Literal.FullName)/literal.dll"
+            }
+        } finally {
+            Pop-Location
+            if (!$IsWindows -and $Literal) { $Literal.Delete($true) }
+        }
+    }
+
+    It 'keeps the most specific overlapping case alias and preserves distinct case siblings in either order' {
+        $Parent = [IO.Directory]::CreateDirectory("$TestDrive/overlap").FullName
+        $Upper = [IO.Directory]::CreateDirectory("$Parent/Module").FullName
+        $Lower = [IO.Path]::Combine($Parent, 'module')
+        $Distinct = ![IO.Directory]::Exists($Lower)
+        [IO.File]::WriteAllText("$Upper/peer.dll", '')
+        if ($Distinct) {
+            $null = [IO.Directory]::CreateDirectory($Lower)
+            [IO.File]::WriteAllText("$Lower/peer.dll", '')
+        }
+        foreach ($Search in @(@($Parent, $Lower), @($Lower, $Parent))) {
+            $Rows = @(Find-DLLInPSModulePath -Path $Search -FileName peer.dll -ErrorAction Stop -WarningAction Stop)
+            $Rows.Count | Should -Be (1 + [int]$Distinct)
+            $Rows[-1].ModuleRoot | Should -BeExactly $Lower
+            $Rows[-1].FullName | Should -BeExactly (Join-Path $Lower peer.dll)
+            if ($Distinct) {
+                $Rows[0].FullName | Should -BeExactly (Join-Path $Upper peer.dll)
+                $Rows[0].ModuleRoot | Should -BeExactly $Parent
+            }
+        }
+    }
+
+    It 'retains equal-length roots and every newest tie despite inherited sort uniqueness' {
+        $Roots = @((Split-Path $script:MockDLLPath1), (Split-Path $script:MockDLLPath2))
+        Mock Get-ChildItem -ModuleName DLLPickle {
+            foreach ($Folder in $LiteralPath) {
+                [pscustomobject]@{
+                    Name          = 'Microsoft.Identity.Test.dll'
+                    DirectoryName = $Folder
+                    FullName      = [IO.Path]::Combine($Folder, 'Microsoft.Identity.Test.dll')
+                    UnixStat      = @{ ItemType = 'File' }
+                    VersionInfo   = $script:MockVersionInfo1
+                }
+            }
+        }
+        $Rows = @(& (Get-Module DLLPickle) {
+                param($Search)
+                $PSDefaultParameterValues = @{ 'Sort-Object:Unique' = $true }
+                Find-DLLInPSModulePath -Path $Search -FileName Microsoft.Identity.Test.dll -NewestVersion -ErrorAction Stop
+            } $Roots)
+        $Rows.Count | Should -Be 2
+        $Rows.FullName | Should -BeExactly @($script:MockDLLPath1, $script:MockDLLPath2)
+    }
+
     Context 'Parameter Validation' {
         It 'Should have parameter <ParameterName>' -TestCases @(
             @{ ParameterName = 'ProductName' }
@@ -121,16 +409,22 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 $items = @(
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath1
                         Directory   = [PSCustomObject]@{ Name = 'TestModule1' }
                         VersionInfo = $script:MockVersionInfo1
                     }
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath2
                         Directory   = [PSCustomObject]@{ Name = 'TestModule2' }
                         VersionInfo = $script:MockVersionInfo2
                     }
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'OtherProduct.dll'
                         FullName    = $script:MockDLLPath3
                         Directory   = [PSCustomObject]@{ Name = 'TestModule3' }
                         VersionInfo = $script:MockVersionInfo3
@@ -138,6 +432,28 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 )
                 return $items
             }
+        }
+
+        It 'retains the default identity product and intersects an explicit product and filename' {
+            $OriginalPath = $env:PSModulePath
+            try {
+                $env:PSModulePath = $TestModulePath
+                $Rows = @(Find-DLLInPSModulePath -ErrorAction Stop)
+                $Rows.FullName | Should -Be @($script:MockDLLPath1, $script:MockDLLPath2)
+                $Both = @(Find-DLLInPSModulePath -FileName '*.dll' -ProductName 'Other*' -ErrorAction Stop)
+                $Both.Count | Should -Be 1
+                $Both[0].FullName | Should -BeExactly $script:MockDLLPath3
+            } finally {
+                $env:PSModulePath = $OriginalPath
+            }
+        }
+
+        It 'adds the parsed numeric version while preserving the raw file version' {
+            $Row = @(Find-DLLInPSModulePath -Path $TestModulePath -ErrorAction Stop)[0]
+            $Row.FileVersion | Should -BeOfType [string]
+            $Row.FileVersion | Should -BeExactly '4.56.0.0'
+            $Row.ParsedFileVersion | Should -BeOfType [version]
+            $Row.ParsedFileVersion | Should -Be ([version]'4.56.0.0')
         }
 
         It 'Should return DLLs matching the ProductName pattern' {
@@ -152,6 +468,8 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 $items = @(
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath1
                         Directory   = [PSCustomObject]@{ Name = 'TestModule1' }
                         VersionInfo = $script:MockVersionInfo1
@@ -160,8 +478,9 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 return $items
             }
 
-            $Result = Find-DLLInPSModulePath -Path $TestModulePath -FileName 'Microsoft.Identity*.dll'
-            $Result | Should -Not -BeNullOrEmpty
+            $Result = @(Find-DLLInPSModulePath -Path $TestModulePath -FileName 'Microsoft.Identity*.dll' -ErrorAction Stop)
+            $Result.Count | Should -Be 1
+            $Result[0].FullName | Should -BeExactly $script:MockDLLPath1
         }
 
         It 'Should add custom type name to output objects' {
@@ -185,11 +504,15 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 $items = @(
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath1
                         Directory   = [PSCustomObject]@{ Name = 'TestModule1' }
                         VersionInfo = $script:MockVersionInfo1
                     }
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath4
                         Directory   = [PSCustomObject]@{ Name = 'en-US' }
                         VersionInfo = $script:MockVersionInfo4
@@ -213,11 +536,15 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 $items = @(
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath1
                         Directory   = [PSCustomObject]@{ Name = 'TestModule1' }
                         VersionInfo = $script:MockVersionInfo1
                     }
                     [PSCustomObject]@{
+                        UnixStat    = @{ ItemType = 'File' }
+                        Name        = 'Microsoft.Identity.Test.dll'
                         FullName    = $script:MockDLLPath2
                         Directory   = [PSCustomObject]@{ Name = 'TestModule2' }
                         VersionInfo = $script:MockVersionInfo2
@@ -225,6 +552,44 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 )
                 return $items
             }
+        }
+
+        It 'keeps all highest numeric ties per case-insensitive actual filename across the filtered inventory' {
+            $Roots = @('A', 'B', 'C', 'D', 'E') | ForEach-Object { [IO.Directory]::CreateDirectory("$TestDrive/$_").FullName }
+            $Files = @(
+                @{ Leaf = 'Sample.dll'; Version = '6.9'; Product = '99.0'; Original = 'Old.dll' }
+                @{ Leaf = 'Sample.dll'; Version = '6.10'; Product = '3.0'; Original = 'Other.dll' }
+                @{ Leaf = 'SAMPLE.dll'; Version = '6.10'; Product = '2.0'; Original = 'Other.dll' }
+                @{ Leaf = 'Renamed.dll'; Version = '1.0'; Product = '1.0'; Original = 'Other.dll' }
+                @{ Leaf = 'Sample.dll'; Version = '7.0'; Product = '0.0'; Original = 'Other.dll' }
+            )
+            Mock Get-ChildItem -ModuleName DLLPickle {
+                for ($i = 0; $i -lt $Files.Count; $i++) {
+                    if ($Roots[$i] -cnotin $LiteralPath) { continue }
+                    $File = $Files[$i]
+                    [pscustomobject]@{
+                        UnixStat      = @{ ItemType = 'File' }
+                        Name          = $File.Leaf
+                        FullName      = Join-Path $Roots[$i] $File.Leaf
+                        DirectoryName = $Roots[$i]
+                        VersionInfo   = [pscustomobject]@{
+                            OriginalFilename = $File.Original
+                            InternalName     = 'Same.dll'
+                            ProductName      = if ($i -eq 4) { 'Excluded' } else { 'Included' }
+                            ProductVersion   = $File.Product
+                            FileVersion      = $File.Version
+                        }
+                    }
+                }
+            }
+            $Rows = @(Find-DLLInPSModulePath -Path $Roots -ProductName Included -NewestVersion -ErrorAction Stop)
+            $Rows.Count | Should -Be 3
+            $Rows.ModuleRoot | Should -BeExactly @($Roots[1], $Roots[2], $Roots[3])
+            $Rows.FullName | Should -BeExactly @(
+                (Join-Path $Roots[1] Sample.dll)
+                (Join-Path $Roots[2] SAMPLE.dll)
+                (Join-Path $Roots[3] Renamed.dll)
+            )
         }
 
         It 'Should return only the newest version when NewestVersion is specified' {
@@ -249,6 +614,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath1
                         Directory     = [PSCustomObject]@{ Name = 'TestModule1'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -256,6 +622,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                         VersionInfo   = $script:MockVersionInfo1
                     }
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath2
                         Directory     = [PSCustomObject]@{ Name = 'TestModule2'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -272,42 +639,61 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
     }
 
     Context 'Scope Functionality' {
-        BeforeAll {
-            $script:CurrentUserPath = Join-Path -Path (Join-Path -Path $HOME -ChildPath 'Documents\PowerShell\Modules') -ChildPath 'Contoso.Module'
-            if ($env:ProgramFiles) {
-                $script:AllUsersPath = Join-Path -Path (Join-Path -Path $env:ProgramFiles -ChildPath 'PowerShell\Modules') -ChildPath 'Contoso.Module'
+        BeforeEach {
+            $OriginalData = $env:XDG_DATA_HOME
+            $env:XDG_DATA_HOME = Join-Path $TestDrive 'redirected'
+            $Base = if ($IsWindows) {
+                Join-Path ([Environment]::GetFolderPath('MyDocuments')) PowerShell/Modules
             } else {
-                $script:AllUsersPath = Join-Path -Path '/usr/local/share/powershell/Modules' -ChildPath 'Contoso.Module'
+                Join-Path $env:XDG_DATA_HOME powershell/Modules
+            }
+            $UserRoot = Join-Path $Base Contoso.Module
+            $SharedRoot = Join-Path $PSHOME Modules/Shared.Module
+            $Neighbor = "$Base-extra"
+            Mock Test-Path -ModuleName DLLPickle { $true }
+            Mock Get-ChildItem -ModuleName DLLPickle {
+                foreach ($Location in $LiteralPath) {
+                    [pscustomobject]@{
+                        UnixStat      = @{ ItemType = 'File' }
+                        Name          = 'Scope.dll'
+                        DirectoryName = $Location
+                        FullName      = [IO.Path]::Combine($Location, 'Scope.dll')
+                        VersionInfo   = $script:MockVersionInfo1
+                    }
+                }
             }
         }
 
-        BeforeEach {
-            Mock -CommandName Get-ChildItem -ModuleName DLLPickle -MockWith {
-                param($Path, $Filter, [switch]$File, [switch]$Recurse)
-                [void]$Path, $Filter, $File, $Recurse
-                return @()
-            }
+        AfterEach {
+            $env:XDG_DATA_HOME = $OriginalData
+        }
+
+        It 'attributes a file directly in a recognized base to that directory' {
+            $Rows = @(Find-DLLInPSModulePath -Path $Base -Scope CurrentUser -ErrorAction Stop)
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly (Join-Path $Base Scope.dll)
+            $Rows[0].ModuleRoot | Should -BeExactly $Base
         }
 
         It 'Should filter paths when Scope is CurrentUser' {
-            Mock -CommandName Test-Path -ModuleName DLLPickle -MockWith { $true }
-            $Result = Find-DLLInPSModulePath -Path @($script:CurrentUserPath, $script:AllUsersPath) -Scope CurrentUser -ProductName 'Microsoft Identity' -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
-            # Should not throw an error
-            $Result | Should -BeNullOrEmpty # Empty because no DLLs match
+            $Rows = @(Find-DLLInPSModulePath -Path $UserRoot, $SharedRoot, $Neighbor -Scope CurrentUser -ErrorAction Stop)
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly (Join-Path $UserRoot Scope.dll)
+            $Rows[0].PathScope | Should -Be CurrentUser
         }
 
         It 'Should filter paths when Scope is AllUsers' {
-            Mock -CommandName Test-Path -ModuleName DLLPickle -MockWith { $true }
-            $Result = Find-DLLInPSModulePath -Path @($script:CurrentUserPath, $script:AllUsersPath) -Scope AllUsers -ProductName 'Microsoft Identity' -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
-            # Should not throw an error
-            $Result | Should -BeNullOrEmpty # Empty because no DLLs match
+            $Rows = @(Find-DLLInPSModulePath -Path $UserRoot, $SharedRoot, $Neighbor -Scope AllUsers -ErrorAction Stop)
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly (Join-Path $SharedRoot Scope.dll)
+            $Rows[0].PathScope | Should -Be AllUsers
         }
 
         It 'Should classify paths as Unknown when roots do not match known scopes' {
-            Mock -CommandName Test-Path -ModuleName DLLPickle -MockWith { $true }
-            $UnknownPath = Join-Path -Path $TestDrive -ChildPath 'CustomModules'
-            $Result = Find-DLLInPSModulePath -Path @($UnknownPath) -Scope Both -ProductName 'Microsoft Identity' -WarningAction SilentlyContinue
-            $Result | Should -BeNullOrEmpty
+            $Rows = @(Find-DLLInPSModulePath -Path $Neighbor -Scope Both -ErrorAction Stop)
+            $Rows.Count | Should -Be 1
+            $Rows[0].FullName | Should -BeExactly (Join-Path $Neighbor Scope.dll)
+            $Rows[0].PathScope | Should -Be Unknown
         }
 
         It 'Should write error when Scope produces no valid paths' {
@@ -359,6 +745,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 $items = @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath1
                         Directory     = [PSCustomObject]@{ Name = 'TestModule1'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -377,7 +764,14 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
         }
 
         It 'Should populate mapped properties for rich output objects' {
-            $ScopedModuleRoot = Join-Path -Path (Join-Path -Path $HOME -ChildPath 'Documents\PowerShell\Modules') -ChildPath 'Contoso.Module'
+            $Base = if ($IsWindows) {
+                Join-Path ([Environment]::GetFolderPath('MyDocuments')) PowerShell/Modules
+            } elseif ([IO.Path]::IsPathFullyQualified([string]$env:XDG_DATA_HOME)) {
+                Join-Path $env:XDG_DATA_HOME powershell/Modules
+            } else {
+                Join-Path $HOME .local/share/powershell/Modules
+            }
+            $ScopedModuleRoot = Join-Path $Base Contoso.Module
             $ScopedDirectory = Join-Path -Path $ScopedModuleRoot -ChildPath 'lib'
             $ScopedFullName = Join-Path -Path $ScopedDirectory -ChildPath 'Microsoft.Identity.Test.dll'
 
@@ -387,6 +781,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $ScopedFullName
                         Directory     = [PSCustomObject]@{ Name = 'lib'; Parent = [PSCustomObject]@{ FullName = $ScopedModuleRoot } }
@@ -416,6 +811,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath1
                         Directory     = [PSCustomObject]@{ Name = 'TestModule1'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -437,6 +833,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath1
                         Directory     = [PSCustomObject]@{ Name = 'TestModule1'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -468,6 +865,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                 [void]$Path, $Filter, $File, $Recurse
                 @(
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath1
                         Directory     = [PSCustomObject]@{ Name = 'TestModule1'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
@@ -475,6 +873,7 @@ Describe 'Find-DLLInPSModulePath' -Tag 'Unit' {
                         VersionInfo   = $InvalidVersionInfo
                     }
                     [PSCustomObject]@{
+                        UnixStat      = @{ ItemType = 'File' }
                         Name          = 'Microsoft.Identity.Test.dll'
                         FullName      = $script:MockDLLPath2
                         Directory     = [PSCustomObject]@{ Name = 'TestModule2'; Parent = [PSCustomObject]@{ FullName = $TestDrive } }
