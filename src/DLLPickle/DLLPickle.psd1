@@ -75,7 +75,7 @@ FormatsToProcess = 'DLLPickle.Format.ps1xml'
 FunctionsToExport = 'Get-DPConfig', 'Set-DPConfig', 'Find-DLLInPSModulePath',
                'Get-ModuleImportCandidate', 'Get-DPModuleDll', 'Get-DPLoadedAssembly', 'Find-DPPackageFileEntry', 'Get-ModulesWithDependency',
                'Get-ModulesWithVersionSortedIdentityClient', 'Import-DPLibrary',
-               'Import-DPBaseProfile', 'Test-DPLibraryConflict'
+               'Import-DPBaseProfile', 'Find-DPModuleConflict', 'Test-DPLibraryConflict'
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @()

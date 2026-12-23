@@ -66,9 +66,13 @@ Imports DLLPickle dependency libraries.
 
 Imports DLLPickle libraries and the validated base Microsoft service modules.
 
-### Test-DPLibraryConflict
+### [Find-DPModuleConflict](Find-DPModuleConflict.md)
 
-Checks loaded modules for known conflicts.
+Lists known rules matching loaded module names (unreleased). Use `-Warn` for advice.
+
+### [Test-DPLibraryConflict](Test-DPLibraryConflict.md)
+
+Warns and returns matching rules. Deprecated in the next release.
 
 ## Archived Commands
 

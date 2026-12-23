@@ -87,7 +87,8 @@ be inspected from Core without importing DLLPickle into Windows PowerShell.
   isolate identical versions in different contexts. Use `IsDefault` to identify
   the runtime default even if another context has the same name. A loaded
   instance does not identify the command that used it.
-- `Test-DPLibraryConflict` checks known conflicts among loaded modules.
+- [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) (unreleased) returns known rules matching loaded names.
+  Add `-Warn` for the warnings emitted by the deprecated `Test-DPLibraryConflict` wrapper.
 
 See [Troubleshooting](Troubleshooting.md) for named and explicit-path examples.
 
@@ -235,19 +236,18 @@ exclusion for environment-specific troubleshooting.
 
 ## Known limitation: Az.Storage + ExchangeOnlineManagement (issue #174)
 
-`Az.Storage` and `ExchangeOnlineManagement` bundle **incompatible, strong-named versions of
-`Microsoft.OData.Core`** (7.6.4 and 7.22.0 respectively) and both load it into the default
-`AssemblyLoadContext`. Only one version can exist per process, and **neither import order works**:
+In the June 2026 probe, `Az.Storage` 9.6.1 loaded `Microsoft.OData.Core` 7.6.4
+and `ExchangeOnlineManagement` 3.9.2 needed 7.22.0. Both targeted the default
+`AssemblyLoadContext`. Neither import order worked for those versions.
 
 - Import `Az.Storage` first, then run `Get-EXO*` → fails (`Could not load … Microsoft.OData.Core,
   Version=7.22.0.0 … manifest definition does not match`).
 - Import `ExchangeOnlineManagement`/`Connect-ExchangeOnline` first, then import `Az.Storage` → fails
   (`Microsoft.OData.Core, Version=7.6.4.0 … assembly with same name is already loaded`).
 
-This is an upstream incompatibility between the two modules; **DLLPickle cannot fix it by preloading**
+For those versions, **DLLPickle cannot fix the upstream incompatibility by preloading**
 (preloading either version breaks the other module), which is why the OData assemblies are
-classified `block`. `Import-DPLibrary` warns if it finds both modules already loaded; run
-`Test-DPLibraryConflict` after later imports to check the session again.
+classified `block`. On unreleased main, `Import-DPLibrary` checks at the end of preload and `Import-DPBaseProfile` checks after successful imports. Automatic warnings share one attempt per ID until reload. After later imports, run `Find-DPModuleConflict` or, on Gallery 2.4.0, `Test-DPLibraryConflict -Verbose`. A name match alone cannot diagnose the failure.
 
 **Workaround:** use the two modules in **separate PowerShell processes** — for example, run `Get-EXO*`
 work in one `pwsh` (or a `Start-Job` background job) and `Az.Storage` work in another. A separate

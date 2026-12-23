@@ -2,6 +2,36 @@
 <Configuration>
     <ViewDefinitions>
         <View>
+            <Name>DLLPickle.ModuleConflict</Name>
+            <ViewSelectedBy>
+                <TypeName>DLLPickle.ModuleConflict</TypeName>
+            </ViewSelectedBy>
+            <TableControl>
+                <TableHeaders>
+                    <TableColumnHeader><Label>Issue</Label><Width>7</Width></TableColumnHeader>
+                    <TableColumnHeader><Label>Modules</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>Assembly</Label></TableColumnHeader>
+                    <TableColumnHeader><Label>Recommendation</Label></TableColumnHeader>
+                </TableHeaders>
+                <TableRowEntries>
+                    <TableRowEntry>
+                        <Wrap/>
+                        <TableColumnItems>
+                            <TableColumnItem><PropertyName>issue</PropertyName></TableColumnItem>
+                            <TableColumnItem><ScriptBlock>$_.modules -join ', '</ScriptBlock></TableColumnItem>
+                            <TableColumnItem><PropertyName>assembly</PropertyName></TableColumnItem>
+                            <TableColumnItem>
+                                <ScriptBlock>
+                                    if ($_.requiresProcessIsolation -is [bool] -and $_.requiresProcessIsolation) { 'Separate processes' }
+                                    else { $_.workaround }
+                                </ScriptBlock>
+                            </TableColumnItem>
+                        </TableColumnItems>
+                    </TableRowEntry>
+                </TableRowEntries>
+            </TableControl>
+        </View>
+        <View>
             <Name>DLLPickle.PackageFileEntry</Name>
             <ViewSelectedBy>
                 <TypeName>DLLPickle.PackageFileEntry</TypeName>

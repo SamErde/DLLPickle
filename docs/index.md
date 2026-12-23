@@ -90,7 +90,7 @@ For the development contract, use the command reference or inline
 `Get-Help Find-DLLInPSModulePath -Full` from the source module.
 The older MAML and help downloads are historical.
 
-Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. `Test-DPLibraryConflict` checks loaded names against a list that covers only #174. An empty result can mean missing rules and cannot rule out #343.
+Use [Check module locations](Troubleshooting.md#check-module-locations) to compare the affected session. On Gallery 2.4.0, `Test-DPLibraryConflict -Verbose` can return nothing when rules are unavailable. On unreleased main [Find-DPModuleConflict](DLLPickle/Find-DPModuleConflict.md) reports catalog errors and returns matching rules without warnings unless you use `-Warn`. The shipped list covers only #174. An empty result cannot rule out #343.
 
 [Optional preload commands](Troubleshooting.md#optional-preload-commands) include `Import-DPLibrary` and `Import-DPBaseProfile`. In 2.4.0 the profile can continue importing modules after a failed preload row. On unreleased `main` it stops before service imports. See the [next major version migration guidance](DLLPickle/Import-DPBaseProfile.md#description). A newer MSAL version starts review and testing. Publication depends on the [release gates](Architecture.md).
 

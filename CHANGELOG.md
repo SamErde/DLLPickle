@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- [#405](https://github.com/SamErde/DLLPickle/issues/405) adds
+  [Find-DPModuleConflict](docs/DLLPickle/Find-DPModuleConflict.md) for loaded
+  names. Use `-Warn` to keep the behavior of the deprecated
+  `Test-DPLibraryConflict`, retained through the first major release with
+  its replacement. Both commands now report catalog errors. Custom files
+  require an array, unique nonblank string IDs and at least two distinct
+  nonblank module names per rule. Automatic checks share one warning attempt
+  per ID until reload and run after preload and successful profile imports.
+
 - [#402](https://github.com/SamErde/DLLPickle/issues/402) adds
   [Find-DPPackageFileEntry](docs/DLLPickle/Find-DPPackageFileEntry.md)
   for all exact matches in installed package file lists. The deprecated

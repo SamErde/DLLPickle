@@ -13,6 +13,62 @@ BeforeAll {
 }
 
 Describe 'Built module integration validation' -Tag 'Integration' {
+    It 'finds the shipped OData rule and renders advice through both built commands' {
+        $Root = Split-Path $BuiltModuleManifestPath -Parent
+        Join-Path $Root KnownConflicts.json | Should -Exist
+
+        # The synthetic service names and module initialization stay in a clean child.
+        $Probe = {
+            param($Manifest)
+            $ErrorActionPreference = 'Stop'
+            $env:PSModulePath = Join-Path $PSHOME Modules
+            function Read-RankNineConfig {
+                [CmdletBinding()]
+                param($LiteralPath, [switch]$Raw, [switch]$AsByteStream)
+                if (!$Raw -or !$AsByteStream -or [IO.Path]::GetFileName($LiteralPath) -ne 'config.json') { throw 'Unexpected read' }
+                $script:FixtureRead = $true
+                [Text.Encoding]::UTF8.GetBytes('{"CheckForUpdates":false}')
+            }
+            $script:FixtureRead = $false
+            Set-Alias -Name Get-Content -Value Read-RankNineConfig -Scope Local
+            try {
+                Import-Module $Manifest
+            } finally {
+                Remove-Alias -Name Get-Content -Scope Local
+            }
+            if (!$script:FixtureRead) { throw 'Module initialization did not read the isolated config.' }
+            foreach ($Name in 'Az.Storage', 'ExchangeOnlineManagement') {
+                New-Module -Name $Name -ScriptBlock { Export-ModuleMember } | Import-Module -Scope Local
+            }
+            $Found = @(Find-DPModuleConflict -WarningAction Stop)
+            $Legacy = @(Test-DPLibraryConflict -WarningAction SilentlyContinue -WarningVariable Advice)
+            [PSCustomObject]@{
+                ModuleRoot = (Get-Command Find-DPModuleConflict).Module.ModuleBase
+                Matches = @($Found.id)
+                Legacy = @($Legacy.id)
+                Advice = @($Advice.Message)
+                View = $Found | Out-String -Width 220
+                Help = (Get-Help Find-DPModuleConflict -Parameter Warn).Description.Text
+                LegacyHelp = (Get-Help Test-DPLibraryConflict).Synopsis
+            } | ConvertTo-Json -Compress
+        }
+        $File = Join-Path $TestDrive CheckCatalog.ps1
+        Set-Content -LiteralPath $File -Value $Probe.ToString()
+        $Output = & (Join-Path $PSHOME pwsh) -NoProfile -NonInteractive -File $File $BuiltModuleManifestPath 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($Output -join [Environment]::NewLine)
+        $Result = $Output | ConvertFrom-Json
+        $Result.ModuleRoot | Should -Be $Root
+        $Result.Matches | Should -Be @('174-odata-azstorage-exo')
+        $Result.Legacy | Should -Be @('174-odata-azstorage-exo')
+        $Result.Advice.Count | Should -Be 1
+        $Result.Advice[0] | Should -Match 'Get-EXO.*may fail'
+        $Result.Advice[0] | Should -Match 'separate PowerShell processes'
+        $Result.Advice[0] | Should -Match 'issues/174'
+        $Result.View | Should -Match '174\s+Az.Storage, ExchangeOnlineManagement\s+Microsoft.OData.Core\s+Separate processes'
+        $Result.Help | Should -Match 'warning'
+        $Result.LegacyHelp | Should -Match 'deprecated'
+    }
+
     It 'imports DLL dependencies cleanly in PowerShell 7.4+' {
         Test-Path $BuiltModuleManifestPath | Should -BeTrue
 
