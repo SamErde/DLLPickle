@@ -30,6 +30,11 @@ The reporter connected to both services this way. The Windows checks covered ass
 | `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
 | Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
 
+### Choose a command
+
+[Compare installed files, inspect a running session and migrate scripts from 2.4.0](Command-Guide.md).
+The guide uses unreleased main and explains when to skip preload.
+
 ### Install Gallery 2.4.0
 
 Use PowerShell Core 7.4 or later. [Version 2.4.0](https://www.powershellgallery.com/packages/DLLPickle/2.4.0) includes only `bin/net8.0`, even when run on a newer host.

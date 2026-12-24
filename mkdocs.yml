@@ -97,6 +97,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Command guide and migration: Command-Guide.md
   - Architecture: Architecture.md
   - Deep Dive: Deep-Dive.md
   - Dependencies: DEPENDENCIES.md

@@ -31,6 +31,20 @@ The reporter connected to both services this way. The Windows checks covered ass
 | `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
 | Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
 
+### Which command should I run?
+
+Start with the [command guide and migration from 2.4.0](docs/Command-Guide.md).
+The examples there use **unreleased main**. For Gallery 2.4.0, use
+[Inspect installed copies](#inspect-installed-copies) below.
+
+| Question | First check on main |
+| --- | --- |
+| Which installation might PowerShell import? | Compare `Get-Module -ListAvailable` with `Get-ModuleImportCandidate`. |
+| Which copies of a DLL exist? | Use `Get-DPModuleDll` for selected installations or `Find-DLLInPSModulePath` for a wider search. |
+| Which files does the package list? | Use `Find-DPPackageFileEntry` and verify the files on disk. |
+| What loaded in this process? | Inspect `Get-Module` and `Get-DPLoadedAssembly`, then check rules with `Find-DPModuleConflict`. |
+| Do I need preload? | Skip it for inspection. Check `Get-DPConfig` before previewing either preload option in a fresh process. |
+
 ### Prerequisites
 
 Use PowerShell **Core 7.4 or later** to import DLLPickle. Import makes the commands available. Gallery 2.4.0 can check for updates on import. Unreleased main does not. Preloading is optional.
