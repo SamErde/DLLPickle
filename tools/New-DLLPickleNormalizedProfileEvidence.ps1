@@ -43,6 +43,8 @@ System.Management.Automation.PSCustomObject
 [CmdletBinding()]
 [OutputType([pscustomobject])]
 param (
+    [switch]$Collection,
+
     [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
     [string]$InventoryPath,
@@ -143,6 +145,11 @@ foreach ($RequiredPath in @($InventoryPath, $ConflictMatrixPath, $ScenarioEviden
 $Inventory = Get-Content -LiteralPath $InventoryPath -Raw | ConvertFrom-Json -ErrorAction Stop
 $Matrix = Get-Content -LiteralPath $ConflictMatrixPath -Raw | ConvertFrom-Json -ErrorAction Stop
 $ScenarioEvidence = Get-Content -LiteralPath $ScenarioEvidencePath -Raw | ConvertFrom-Json -ErrorAction Stop
+$Version = $ScenarioEvidence.SchemaVersion
+if ($Collection -or ($null -ne $Version -and (($Version -isnot [int] -and $Version -isnot [long]) -or $Version -ne 1)) -or
+    @($ScenarioEvidence.PSObject.Properties.Name | Where-Object { $_ -in 'ConsumerSuite','Workers','Ready','Blockers' }).Count) {
+    throw 'Missing or failed consumer evidence. Diagnostic evidence cannot qualify or replace an accepted snapshot.'
+}
 $ValidationGaps = Get-Content -LiteralPath $ValidationGapsPath -Raw | ConvertFrom-Json -ErrorAction Stop
 
 $ProfileKey = [string]$Inventory.ProfileKey
@@ -330,6 +337,7 @@ $Content = [ordered]@{
     }
     scenarios = $NormalizedScenarios
 }
+
 
 $FingerprintEnvelope = [pscustomobject]@{ schemaVersion = 1; content = $Content }
 $ContentFingerprint = Get-DLLPickleNormalizedEvidenceFingerprint -Evidence $FingerprintEnvelope

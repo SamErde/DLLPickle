@@ -184,6 +184,7 @@ BeforeAll {
         param(
             [Parameter(Mandatory)][object]$Fixture,
             [Parameter(Mandatory)][string]$OutputPath,
+            [switch]$Collection,
             [string]$SourceRunId = '100',
             [string]$CapturedAtUtc = '2026-08-09T12:00:00Z'
         )
@@ -199,11 +200,24 @@ BeforeAll {
             SourceCommitSha = 'e' * 40
             CapturedAtUtc = $CapturedAtUtc
         }
-        & $script:ToolPath @Parameters
+        & $script:ToolPath @Parameters -Collection:$Collection
     }
 }
 
 Describe 'Normalized exact-profile upstream evidence' -Tag 'Unit' {
+    It 'requires the consumer suite for an Exchange inventory' {
+        $Fixture = Get-NormalizedEvidenceFixture -Root (Join-Path $TestDrive 'exchange')
+        $Inventory = Get-Content $Fixture.InventoryPath -Raw | ConvertFrom-Json
+        $Inventory.Modules[0].Name = 'ExchangeOnlineManagement'
+        $Inventory | ConvertTo-Json -Depth 40 | Set-Content $Fixture.InventoryPath
+        { Invoke-NormalizerFixture -Fixture $Fixture -OutputPath "$TestDrive/rejected.json" -Collection } | Should -Throw '*Missing or failed consumer evidence*'
+        (Invoke-NormalizerFixture -Fixture $Fixture -OutputPath "$TestDrive/replay.json").schemaVersion | Should -Be 1
+        $Scenario = Get-Content $Fixture.ScenarioPath -Raw | ConvertFrom-Json
+        $Scenario.SchemaVersion = 2
+        $Scenario | ConvertTo-Json -Depth 40 | Set-Content $Fixture.ScenarioPath
+        { Invoke-NormalizerFixture -Fixture $Fixture -OutputPath "$TestDrive/rejected.json" } | Should -Throw '*Missing or failed consumer evidence*'
+    }
+
     It 'preserves reviewable selections without runner-specific absolute paths' {
         $Fixture = Get-NormalizedEvidenceFixture -Root (Join-Path $TestDrive 'first-root')
         $OutputPath = Join-Path $TestDrive 'normalized.json'

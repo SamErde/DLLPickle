@@ -111,6 +111,27 @@ BeforeAll {
 }
 
 Describe 'Profile-specific conflict baseline enforcement' -Tag 'Unit' {
+    It 'rejects a matching baseline with no required consumer evidence' {
+        $Fixture = Get-ProfileBaselineFixture
+        $Policy = Get-Content $Fixture.PolicyPath -Raw | ConvertFrom-Json
+        $Policy | Add-Member -Force NoteProperty monitoredModules @(@{ name = 'ExchangeOnlineManagement' })
+        $Policy | ConvertTo-Json -Depth 40 | Set-Content $Fixture.PolicyPath
+        $Inputs = @{
+            PolicyPath = $Fixture.PolicyPath
+            ConflictMatrixPath = $Fixture.MatrixPath
+            ScenarioEvidencePath = $Fixture.ScenarioPath
+            NormalizedEvidencePath = $Fixture.NormalizedPath
+        }
+        { & $script:ToolPath @Inputs -Collection } | Should -Throw '*Missing or failed consumer evidence*'
+        $Scenario = Get-Content $Fixture.ScenarioPath -Raw | ConvertFrom-Json
+        $Scenario | Add-Member -Force NoteProperty SchemaVersion 1
+        $Scenario | ConvertTo-Json -Depth 40 | Set-Content $Fixture.scenarioPath
+        (& $script:ToolPath @Inputs -PassThru).Status | Should -BeExactly 'AcceptedUnchanged'
+        $Scenario.SchemaVersion = 2
+        $Scenario | ConvertTo-Json -Depth 40 | Set-Content $Fixture.scenarioPath
+        { & $script:ToolPath @Inputs } | Should -Throw '*Missing or failed consumer evidence*'
+    }
+
     It 'passes only an accepted unchanged exact-profile baseline' {
         $fixture = Get-ProfileBaselineFixture
 

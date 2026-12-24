@@ -25,7 +25,10 @@ param(
     [string]$PolicyPath,
 
     [Parameter()]
-    [string[]]$NameLike
+    [string[]]$NameLike,
+
+    [Parameter()]
+    [IO.FileStream]$InventoryProgress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +49,7 @@ $Platform = if ([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatfor
 }
 $OperatingSystemDescription = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
 if ($Platform -eq 'macos') {
+    if ($InventoryProgress) { $InventoryProgress.WriteByte([byte][char]'M'); $InventoryProgress.Flush() }
     $MacOSProductVersion = (& /usr/bin/sw_vers -productVersion).Trim()
     if ($LASTEXITCODE -ne 0 -or $MacOSProductVersion -notmatch '^\d+\.\d+(?:\.\d+)?$') {
         throw "Could not normalize the macOS product version returned by sw_vers: '$MacOSProductVersion'."
@@ -53,6 +57,7 @@ if ($Platform -eq 'macos') {
     $OperatingSystemDescription = "macOS $MacOSProductVersion"
 }
 
+if ($InventoryProgress) { $InventoryProgress.WriteByte([byte][char]'E'); $InventoryProgress.Flush() }
 [System.AppDomain]::CurrentDomain.GetAssemblies() |
     Where-Object { $TrackedNames -contains $_.GetName().Name } |
     Where-Object {
