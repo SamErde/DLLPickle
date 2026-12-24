@@ -1,4 +1,16 @@
-# Choose a command and migrate from 2.4.0
+---
+title: Choose a command and migrate from 2.4.0
+post_title: Choose a command and migrate from 2.4.0
+author1: OpenAI Codex
+post_slug: Command-Guide
+microsoft_alias: n/a
+featured_image: n/a
+categories: []
+tags: [PowerShell, DLLPickle, troubleshooting, migration]
+ai_note: Prepared with OpenAI Codex for maintainer review.
+summary: Compare DLLs, inspect loaded assemblies and migrate scripts from 2.4.0.
+post_date: 2026-12-23
+---
 
 **Using the [#343 workaround](Troubleshooting.md#troubleshooting-assembly-conflicts)?**
 Start `pwsh -NoProfile` and skip DLLPickle entirely in that process, including
@@ -19,12 +31,13 @@ Start with PowerShell's inventory, then narrow it to likely imports.
 $names = 'Az.Accounts', 'ExchangeOnlineManagement'
 $dll = 'Microsoft.Identity.Client.dll'
 Get-Module -ListAvailable -Name $names | Format-List Name, Version, Path
-Get-ModuleImportCandidate -Name $names -ErrorAction Stop | Format-List Name, Version, Scope, Path
+Get-ModuleImportCandidate -Name $names -ErrorAction Stop |
+    Format-List Name, Version, Scope, Path
 Get-DPModuleDll -ModuleName $names -FileName $dll -ErrorAction Stop
 ```
 
-[Get-ModuleImportCandidate](DLLPickle/Get-ModuleImportCandidate.md) estimates the
-highest available version **in the first eligible search root** for each name.
+[Get-ModuleImportCandidate](DLLPickle/Get-ModuleImportCandidate.md) estimates
+the highest version **in the first eligible search root** for each name.
 Check the path, especially for a custom root with `Unknown` scope. In 2.4.0
 selection can cross root boundaries and a missing name produces a warning.
 Main reports a nonterminating error by default and emits no placeholder.
@@ -81,9 +94,11 @@ In the affected process, if the development commands are already available,
 compare loaded module paths with your estimates.
 
 ```powershell
-Get-Module -Name Az.Accounts, ExchangeOnlineManagement | Select-Object Name, Version, Path
+Get-Module -Name Az.Accounts, ExchangeOnlineManagement |
+    Select-Object Name, Version, Path
 Get-DPLoadedAssembly -Name Microsoft.Identity.Client | Format-List *
-Find-DPModuleConflict -ErrorAction Stop | Format-List Modules, Assembly, Workaround
+Find-DPModuleConflict -ErrorAction Stop |
+    Format-List Modules, Assembly, Workaround
 ```
 
 [Get-DPLoadedAssembly](DLLPickle/Get-DPLoadedAssembly.md) returns one row per
@@ -155,8 +170,9 @@ before [changing preferences](DLLPickle/Set-DPConfig.md).
 
 ### Choose one operation
 
-Preview either option with `-WhatIf -Verbose`. Preview validates the plan
-and returns no rows. Neither preview nor refusal consumes a check.
+Preview either option with `-WhatIf -Verbose`. Preview checks the runtime and
+bundle and returns no rows. It cannot tell you whether the service modules
+will import. Neither preview nor refusal consumes a check.
 The first approved preload with checks enabled attempts an update lookup
 after loading, once per module instance, even if the lookup fails.
 Automatic conflict warnings share one attempt per rule ID until DLLPickle
@@ -188,9 +204,9 @@ runtime file without an observed load. Main distinguishes three outcomes.
 
 | Status | What it establishes |
 | --- | --- |
-| `Already Loaded` | A compatible assembly was in the default context at entry. |
+| `Already Loaded` | The default context had a compatible assembly at entry. |
 | `Imported` | It appeared there during this call, possibly indirectly. |
-| `Runtime Provided` | A compatible runtime file was found without an observed load. |
+| `Runtime Provided` | Compatible runtime file without an observed load. |
 
 #### Dependencies and ordered global imports
 

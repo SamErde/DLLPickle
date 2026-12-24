@@ -39,11 +39,16 @@ The examples there use **unreleased main**. For Gallery 2.4.0, use
 
 | Question | First check on main |
 | --- | --- |
-| Which installation might PowerShell import? | Compare `Get-Module -ListAvailable` with `Get-ModuleImportCandidate`. |
-| Which copies of a DLL exist? | Use `Get-DPModuleDll` for selected installations or `Find-DLLInPSModulePath` for a wider search. |
-| Which files does the package list? | Use `Find-DPPackageFileEntry` and verify the files on disk. |
-| What loaded in this process? | Inspect `Get-Module` and `Get-DPLoadedAssembly`, then check rules with `Find-DPModuleConflict`. |
-| Do I need preload? | Skip it for inspection. Check `Get-DPConfig` before previewing either preload option in a fresh process. |
+| What's installed? | `Get-Module -ListAvailable` |
+| Which installation might PowerShell import? | `Get-ModuleImportCandidate` |
+| Which copies of a DLL do selected modules contain? | `Get-DPModuleDll` |
+| Where else is the DLL? | `Find-DLLInPSModulePath` |
+| What does the package list? | `Find-DPPackageFileEntry`. Verify on disk. |
+| What loaded in this process? | `Get-Module` and `Get-DPLoadedAssembly` |
+| Which known rules match? | `Find-DPModuleConflict` |
+
+Skip preload for inspection. Before previewing either preload option in a fresh
+process, check `Get-DPConfig`.
 
 ### Prerequisites
 
