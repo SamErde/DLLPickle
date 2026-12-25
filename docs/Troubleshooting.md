@@ -27,6 +27,8 @@ The reporter connected to both services this way. The Windows checks covered ass
 | --- | --- |
 | `WithBroker` method missing | Compare the Graph and Exchange versions and import order with [#156](https://github.com/SamErde/DLLPickle/issues/156#issuecomment-4180311015). This was an earlier broker error. |
 | `Microsoft.OData.Core` errors with Az.Storage and Exchange `Get-EXO*` commands | Run the two workloads in separate PowerShell processes for [#174](https://github.com/SamErde/DLLPickle/issues/174). Two runspaces in one process share the same default load context. |
+| `Connect-PnPOnline -Interactive` ends PowerShell with `Stack overflow.` after DLLPickle preload with PnP.PowerShell 3.4.x | Skip DLLPickle preload for that combination. [PnP.PowerShell 3.5.0](https://github.com/pnp/powershell/releases/tag/v3.5.0) addresses a resolver loop when an older `Microsoft.Identity.Client` is already loaded. The interactive outcome in [#312](https://github.com/SamErde/DLLPickle/issues/312) remains unconfirmed on 3.5.0. |
+| “Assembly with same name is already loaded” when importing `Microsoft.Graph.Authentication` in VS Code | [Identify the session that failed](#graph-import-errors-in-vs-code). |
 | Different versions, another import order or an unfamiliar error | Record the failing command, exact error, PowerShell and module versions, and load order. Leave that session intact and inspect installed copies separately. |
 
 DLLPickle includes an issue reproduction test harness for collecting
@@ -280,10 +282,28 @@ PowerShellEditorServices.Commands. They are intended for maintainer-controlled
 diagnostics because they depend on the local host, installed module versions,
 and optional service authentication.
 
-## Run a VS Code host repro
+## Graph import errors in VS Code
 
-Use the VS Code task named `IssueReproTest-Live` from the integrated PowerShell
-terminal to compare VS Code host behavior with a regular terminal session.
+For [#169](https://github.com/SamErde/DLLPickle/issues/169), distinguish a
+PowerShell session in VS Code’s ordinary integrated terminal, the PowerShell
+extension’s console and a standalone shell such as PowerShell in Windows
+Terminal. If you already know, note which session failed, whether it was new
+or reused, which startup profiles ran, exact PowerShell and module versions,
+and the import order. Mention any explicit preload separately. No need to reproduce
+the error or sign in. Keep logs, paths, account details and secrets private.
+
+**For maintainers**
+
+The `IssueReproTest-Live` shell task enables live tests in the integration
+suite. The #169 probe starts a fresh `pwsh -NoProfile` process. It imports
+`PowerShellEditorServices.Commands` only if it finds the module. It then
+imports the development build of DLLPickle, explicitly calls
+`Import-DPLibrary` and imports `Microsoft.Graph.Authentication`.
+
+A pass means no step threw an error. The probe can pass without
+the editor module or with a failed preload result. It doesn’t compare
+sessions, exercise extension startup, identify the source of the conflicting
+assembly or test Graph sign-in.
 
 ## Compare two scenario results
 
