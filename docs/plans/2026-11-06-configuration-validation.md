@@ -239,13 +239,13 @@ follow-up; unavailable author alias/image/category metadata remains empty.
   configuration and distribution responsibilities, dependency-owned authentication
   and token handling, and limits on isolation and configuration trust. The linked
   existing threat model identifies trust boundaries and attacker prerequisites."
-  Evidence: [SECURITY.md](../../SECURITY.md), [threat model](../../.oss-scanner/threat_model.md).
+  Evidence: [SECURITY.md](https://github.com/SamErde/DLLPickle/blob/6702392a0c97c4083885db23f561f40715c571e1/SECURITY.md), [threat model](https://github.com/SamErde/DLLPickle/blob/6702392a0c97c4083885db23f561f40715c571e1/.oss-scanner/threat_model.md).
 - **Silver `input_validation`: retain `?`.** Add scoped evidence, not a Met answer:
   "Get-DPConfig validates object roots and recognized JSON field types before
   applying preferences; seeded and fixed Pester tests exercise rejection and
   normalization. Other input surfaces require separate assessment."
-  Evidence: [implementation](../../src/DLLPickle/Public/Get-DPConfig.ps1),
-  [tests](../../tests/Unit/Get-DPConfig.Property.Tests.ps1).
+  Evidence: [implementation](https://github.com/SamErde/DLLPickle/blob/6702392a0c97c4083885db23f561f40715c571e1/src/DLLPickle/Public/Get-DPConfig.ps1),
+  [tests](https://github.com/SamErde/DLLPickle/blob/6702392a0c97c4083885db23f561f40715c571e1/tests/Unit/Get-DPConfig.Property.Tests.ps1).
 - **Already satisfied / unchanged:** Passing `dynamic_analysis` and Silver
   `coding_standards_enforced`, `external_dependencies`, `dependency_monitoring`
   were already Met. This patch does not newly earn them. No change proposed for
