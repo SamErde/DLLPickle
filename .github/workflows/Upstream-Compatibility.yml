@@ -54,9 +54,24 @@ jobs:
               $ErrorActionPreference = 'Stop'
               # Project previous_filename too, so a rename moving a tracked file OUT of a matched tree
               # (reported as the new path in .filename, old path in .previous_filename) is still seen.
-              $Files = gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'
-              # Native non-zero exits don't reliably throw in pwsh, so check explicitly -> fail-safe.
-              if ($LASTEXITCODE -ne 0) { throw "gh api exited $LASTEXITCODE while listing PR files" }
+              $Endpoint = 'repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}'
+              $Before = gh api $Endpoint | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $Before.base.sha -cne '${{ github.event.pull_request.base.sha }}' -or
+                  $Before.head.sha -cne '${{ github.event.pull_request.head.sha }}') { throw 'Unexpected PR revision.' }
+              $Rows = @(gh api "$Endpoint/files" --paginate --jq '.[] | @json' | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable })
+              if ($LASTEXITCODE -ne 0) { throw 'Incomplete listing.' }
+              $After = gh api $Endpoint | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $Before.base.sha -cne $After.base.sha -or $Before.head.sha -cne $After.head.sha -or
+                  $Before.changed_files -ne $After.changed_files -or !$Rows.Count -or $Rows.Count -ne $Before.changed_files) {
+                  throw 'Unstable or truncated file set.'
+              }
+              $Names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+              $Files = foreach ($Row in $Rows) {
+                  if ($Row.filename -isnot [string] -or !$Row.filename -or !$Names.Add($Row.filename)) { throw 'Invalid filename.' }
+                  $Row.filename
+                  if ($Row.status -eq 'renamed' -and !$Row.previous_filename) { throw 'Missing rename source.' }
+                  if ($Row.previous_filename) { $Row.previous_filename }
+              }
               $Patterns = @('^build/', '^src/DLLPickle\.Build/', '^src/DLLPickle/', '^tests/', '^tools/', '^global\.json$', '^\.github/ci-scripts/Actions_Bootstrap\.ps1$', '^\.github/workflows/Upstream-Compatibility\.yml$')
               # Any change that can alter the accepted baseline or the fingerprint computation must
               # prove itself against a fresh upstream inventory. Comparator/tests/workflow-only changes
@@ -73,10 +88,17 @@ jobs:
                 '^src/DLLPickle\.Build/DLLPickle\.csproj$',
                 '^src/DLLPickle\.Build/packages\.lock\.json$',
                 '^build/powershell-test-matrix\.json$',
+                '^tools/DLLPickle\.Collection\.ps1$',
+                '^tools/DLLPickle\.ConsumerScopes\.ps1$',
+                '^tools/consumer-scopes\.v1\.json$',
+                '^tools/New-DLLPickleProfileEvidenceSummary\.ps1$',
                 '^tools/Get-DLLPickleUpstreamInventory\.ps1$',
                 '^tools/Get-DLLPickleLoadedTrackedAssembly\.ps1$',
                 '^tools/Get-DLLPickleRuntimeAssemblySnapshot\.ps1$',
                 '^tools/DLLPickle\.ProfileEvidence\.ps1$',
+                '^tools/DLLPickle\.ConsumerEvidence\.ps1$',
+                '^tools/Invoke-DLLPickleConsumerProbe\.ps1$',
+                '^tools/Invoke-DLLPickleConsumerSuite\.ps1$',
                 '^tools/Invoke-DLLPickleBuild\.ps1$',
                 '^tools/New-DLLPickleConflictMatrix\.ps1$',
                 '^tools/New-DLLPickleNormalizedProfileEvidence\.ps1$',
@@ -96,6 +118,7 @@ jobs:
                       if ($File -match $Pattern) { $LiveValidation = $true }
                   }
               }
+              if ($LiveValidation) { $Relevant = $true }
           } catch {
               Write-Host "::warning::Changed-file detection failed; defaulting to relevant=true and live_validation=true (fail-safe). $_"
               $Relevant = $true
@@ -217,16 +240,39 @@ jobs:
     if: ${{ !cancelled() && needs.profile-matrix.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD: ${{ github.event.pull_request.head.sha }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.profile-matrix.outputs.matrix) }}
     steps:
+      - name: Reserve reporting and upload time
+        shell: pwsh
+        run: |
+          "CELL_DEADLINE=$([datetime]::UtcNow.AddMinutes(37).ToString('o'))" >> $env:GITHUB_ENV
+
       - name: Check out repository
+        timeout-minutes: 2
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize blocked worker ledger
+        shell: pwsh
+        run: |
+          . ./tools/DLLPickle.Collection.ps1
+          $Line = ([version]'${{ matrix.powerShellVersion }}').ToString(2)
+          $Key = "ps$Line-${{ matrix.targetFramework }}-${{ matrix.platform }}-${{ matrix.architecture }}"
+          $Path = Join-Path $env:RUNNER_TEMP 'collection/scenario-evidence.json'
+          Initialize-DLLPickleLedger $Line $Key $Path ([datetime]$env:CELL_DEADLINE)
+          "COLLECTION_TREE=$(git rev-parse 'HEAD^{tree}')" >> $env:GITHUB_ENV
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Wrong checkout.' }
 
       - name: Setup .NET
+        timeout-minutes: 4
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -234,31 +280,33 @@ jobs:
           cache-dependency-path: "src/DLLPickle.Build/packages.lock.json"
 
       - name: Cache exact stock PowerShell archive and payload
+        timeout-minutes: 3
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/dllpickle-test-powershell
           key: upstream-${{ runner.os }}-${{ runner.arch }}-${{ matrix.provider }}-${{ matrix.powerShellVersion }}-${{ hashFiles('build/powershell-test-matrix.json', 'tools/Install-DLLPickleTestPowerShell.ps1') }}
 
-      - name: Cache compatible upstream modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/dllpickle-upstream-modules/${{ matrix.powerShellVersion }}
-          key: upstream-modules-${{ runner.os }}-${{ runner.arch }}-${{ matrix.powerShellVersion }}-${{ hashFiles('build/dependency-policy.json') }}
-
       - name: Cache isolated build modules
+        timeout-minutes: 3
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/dllpickle-upstream-build-modules
           key: upstream-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build/build-tool-versions.json', 'build/DLLPickle.Tooling.ps1') }}
 
       - name: Build the candidate DLLPickle module for differential scenarios
+        id: build
+        timeout-minutes: 7
         shell: pwsh
         run: |
+          "COLLECTION_SDK=$(dotnet --version)" >> $env:GITHUB_ENV
+          if ($LASTEXITCODE -ne 0) { throw 'Missing SDK.' }
           $BuildModuleRoot = '${{ runner.temp }}/dllpickle-upstream-build-modules'
           ./.github/ci-scripts/Actions_Bootstrap.ps1 -ModuleInstallPath $BuildModuleRoot
           ./tools/Invoke-DLLPickleBuild.ps1 -Task PrepareModuleOutput
 
       - name: Provision exact stock PowerShell
+        id: stock
+        timeout-minutes: 3
         shell: pwsh
         env:
           MATRIX_PROVIDER: ${{ matrix.provider }}
@@ -279,6 +327,8 @@ jobs:
           "DLLPICKLE_UPSTREAM_PWSH=$($Identity.ExecutablePath)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Capture and validate profile-selected upstream evidence
+        id: inventory
+        timeout-minutes: 12
         shell: pwsh
         env:
           MATRIX_POWERSHELL_VERSION: ${{ matrix.powerShellVersion }}
@@ -291,8 +341,8 @@ jobs:
           SOURCE_COMMIT_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $EvidenceRoot = Join-Path './artifacts/upstreamCompatibility' "$($env:MATRIX_POWERSHELL_VERSION)/$($env:MATRIX_PLATFORM)"
-          $ModuleCache = $env:PROFILE_MODULE_CACHE
+          $EvidenceRoot = Join-Path $env:RUNNER_TEMP 'collection'
+          $ModuleCache = Join-Path $env:PROFILE_MODULE_CACHE ([guid]::NewGuid().ToString('N'))
           $InventoryPath = Join-Path -Path $EvidenceRoot -ChildPath 'upstream-inventory.json'
           $ConflictMatrixPath = Join-Path -Path $EvidenceRoot -ChildPath 'conflict-matrix.json'
           $InventoryArguments = @(
@@ -302,11 +352,27 @@ jobs:
               '-ModuleCachePath', $ModuleCache
               '-OutputPath', $InventoryPath
               '-PowerShellExecutable', $env:DLLPICKLE_UPSTREAM_PWSH
-              '-Force'
+              '-Force', '-Collection'
           )
           & $env:DLLPICKLE_UPSTREAM_PWSH @InventoryArguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tools/New-DLLPickleConflictMatrix.ps1 -InventoryPath $InventoryPath -OutputPath $ConflictMatrixPath | Out-Null
+
+      - name: Collect isolated scenarios within the remaining cell budget
+        shell: pwsh
+        env:
+          MATRIX_POWERSHELL_VERSION: ${{ matrix.powerShellVersion }}
+          MATRIX_TARGET_FRAMEWORK: ${{ matrix.targetFramework }}
+          MATRIX_PLATFORM: ${{ matrix.platform }}
+          MATRIX_ARCHITECTURE: ${{ matrix.architecture }}
+          SOURCE_RUN_ID: ${{ github.run_id }}
+          SOURCE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SOURCE_COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $EvidenceRoot = Join-Path $env:RUNNER_TEMP 'collection'
+          $InventoryPath = Join-Path $EvidenceRoot 'upstream-inventory.json'
+          $ConflictMatrixPath = Join-Path $EvidenceRoot 'conflict-matrix.json'
           $ScenarioEvidencePath = Join-Path -Path $EvidenceRoot -ChildPath 'scenario-evidence.json'
           $ScenarioParameters = @{
               PolicyPath = './build/dependency-policy.json'
@@ -316,8 +382,32 @@ jobs:
               KnownConflictsPath = './src/DLLPickle/KnownConflicts.json'
               OutputPath = $ScenarioEvidencePath
               Strict = $true
+              Collection = $true
           }
-          ./tools/New-DLLPickleUpstreamScenarioEvidence.ps1 @ScenarioParameters | Out-Null
+          $Remaining = ([datetime]$env:CELL_DEADLINE).ToUniversalTime() - [datetime]::UtcNow
+          if ($Remaining.TotalSeconds -lt 65 -or $Remaining.TotalMinutes -gt 37) { throw 'Unsafe cell deadline.' }
+          $Start = [Diagnostics.ProcessStartInfo]::new([Environment]::ProcessPath)
+          $Start.UseShellExecute = $false
+          foreach ($Argument in '-NoProfile','-NonInteractive','-File','./tools/New-DLLPickleUpstreamScenarioEvidence.ps1') {
+              $Start.ArgumentList.Add($Argument)
+          }
+          foreach ($Pair in $ScenarioParameters.GetEnumerator()) {
+              $Start.ArgumentList.Add("-$($Pair.Key)")
+              if ($Pair.Value -isnot [bool]) { $Start.ArgumentList.Add($Pair.Value) }
+          }
+          $Supervisor = [Diagnostics.Process]::Start($Start)
+          try {
+              $Remaining = ([datetime]$env:CELL_DEADLINE).ToUniversalTime() - [datetime]::UtcNow
+              if ($Remaining.TotalMilliseconds -le 0 -or !$Supervisor.WaitForExit([int]$Remaining.TotalMilliseconds)) {
+                  $Supervisor.Kill($true)
+                  throw 'Cell deadline reached.'
+              }
+              if ($Supervisor.ExitCode -ne 0) { throw 'Blocked collection. See the per-worker ledger.' }
+          } finally { $Supervisor.Dispose() }
+          $Scenario = Get-Content -LiteralPath $ScenarioEvidencePath -Raw | ConvertFrom-Json
+          if ($Scenario.SchemaVersion -ne 1 -or $Scenario.Passed -isnot [bool] -or !$Scenario.Passed) {
+              throw 'No qualifying collection reader has been approved.'
+          }
 
           $Policy = Get-Content -LiteralPath ./build/dependency-policy.json -Raw | ConvertFrom-Json
           $GapReport = [ordered]@{
@@ -332,6 +422,7 @@ jobs:
           $GapReport | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $ValidationGapsPath -Encoding utf8
           $NormalizedEvidencePath = Join-Path $EvidenceRoot 'normalized-profile-evidence.json'
           $NormalizedEvidenceParameters = @{
+              Collection = $true
               InventoryPath = $InventoryPath
               ConflictMatrixPath = $ConflictMatrixPath
               ScenarioEvidencePath = $ScenarioEvidencePath
@@ -343,6 +434,7 @@ jobs:
           }
           ./tools/New-DLLPickleNormalizedProfileEvidence.ps1 @NormalizedEvidenceParameters | Out-Null
           $BaselineParameters = @{
+              Collection = $true
               PolicyPath = './build/dependency-policy.json'
               ConflictMatrixPath = $ConflictMatrixPath
               ScenarioEvidencePath = $ScenarioEvidencePath
@@ -351,12 +443,22 @@ jobs:
           }
           ./tools/Test-DLLPickleProfileConflictBaseline.ps1 @BaselineParameters
 
+      - name: Record failed setup before upload
+        if: failure()
+        shell: pwsh
+        run: |
+          . ./tools/DLLPickle.Collection.ps1
+          $Path = Join-Path $env:RUNNER_TEMP 'collection/scenario-evidence.json'
+          $Ledger = Read-DLLPickleReceipt $Path
+          $Ledger.SetupFailure = 'build=${{ steps.build.outcome }}|stock=${{ steps.stock.outcome }}|inventory=${{ steps.inventory.outcome }}'
+          Save-DLLPickleLedger $Ledger $Path
+
       - name: Upload profile-aware upstream evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: upstream-${{ matrix.powerShellVersion }}-${{ matrix.platform }}-${{ matrix.architecture }}
-          path: ./artifacts/upstreamCompatibility/${{ matrix.powerShellVersion }}/${{ matrix.platform }}
+          name: upstream-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.powerShellVersion }}-${{ matrix.platform }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/collection
           if-no-files-found: error
           retention-days: 14
 
@@ -374,6 +476,7 @@ jobs:
         run: |
           $MatrixResult = '${{ needs.profile-matrix.result }}'
           $Result = '${{ needs.profile-evidence.result }}'
+          if ($env:EVENT_NAME -eq 'pull_request' -and $env:LIVE_VALIDATION -cnotin 'true','false') { throw 'Unknown validation mode.' }
           $ValidationRequired = $env:EVENT_NAME -ne 'pull_request' -or $env:LIVE_VALIDATION -eq 'true'
           if ($ValidationRequired) {
               if ($MatrixResult -ne 'success') {
@@ -405,15 +508,18 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: upstream-*
+          pattern: upstream-${{ github.run_id }}-${{ github.run_attempt }}-*-*-x64
           path: ./downloaded-upstream
           merge-multiple: false
 
       - name: Build one stable profile-aware finding
+        if: always()
         shell: pwsh
         run: |
           $Parameters = @{
               EvidenceRoot = './downloaded-upstream'
+              Collection = $true
+              JobStatus = '${{ needs.profile-evidence.result }}'
               OutputPath = './artifacts/upstreamCompatibility/profile-evidence-summary.json'
           }
           $Summary = ./tools/New-DLLPickleProfileEvidenceSummary.ps1 @Parameters
@@ -499,7 +605,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: upstream-profile-evidence-summary
+          name: upstream-profile-evidence-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ./artifacts/upstreamCompatibility/profile-evidence-summary.json
           if-no-files-found: error
           retention-days: 30
@@ -523,6 +629,8 @@ jobs:
           $LiveValidation = '${{ needs.pr-changes.outputs.live_validation }}'
           $ValidationResult = '${{ needs.pr-smoke-validation.result }}'
           $ProfileEvidenceResult = '${{ needs.profile-evidence-gate.result }}'
+          if ($Relevant -cnotin 'true','false' -or $LiveValidation -cnotin 'true','false' -or
+              ($LiveValidation -ceq 'true' -and $Relevant -cne 'true')) { throw 'Inconsistent detection outputs.' }
           if ($DetectionResult -ne 'success') {
             throw "Changed-file detection did not succeed: $DetectionResult"
           }
@@ -566,13 +674,13 @@ jobs:
       - name: Download accepted exact-profile evidence summary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: upstream-profile-evidence-summary
+          name: upstream-profile-evidence-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: ./downloaded-profile-summary
 
       - name: Download exact-profile inventories
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: upstream-*-*-x64
+          pattern: upstream-${{ github.run_id }}-${{ github.run_attempt }}-*-*-x64
           path: ./downloaded-profile-evidence
           merge-multiple: false
 

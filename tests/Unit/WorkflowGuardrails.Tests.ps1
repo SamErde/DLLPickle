@@ -31,6 +31,9 @@ Describe 'Upstream compatibility workflow guardrails' -Tag 'Unit' {
         $UpstreamWorkflow | Should -Match ([regex]::Escape('tools/Get-DLLPickleUpstreamInventory.ps1'))
         $UpstreamWorkflow | Should -Match ([regex]::Escape("'^tools/Get-DLLPickleLoadedTrackedAssembly\.ps1$'"))
         $UpstreamWorkflow | Should -Match ([regex]::Escape("'^tools/DLLPickle\.ProfileEvidence\.ps1$'"))
+        foreach ($Tool in 'DLLPickle\.ConsumerEvidence', 'Invoke-DLLPickleConsumerProbe', 'Invoke-DLLPickleConsumerSuite') {
+            $UpstreamWorkflow | Should -Match ([regex]::Escape("'^tools/$Tool\.ps1$'"))
+        }
         $UpstreamWorkflow | Should -Match ([regex]::Escape("'^tools/Invoke-DLLPickleBuild\.ps1$'"))
         $UpstreamWorkflow | Should -Match ([regex]::Escape('tools/New-DLLPickleConflictMatrix.ps1'))
         $UpstreamWorkflow | Should -Match ([regex]::Escape("'^tools/New-DLLPicklePowerShellTestMatrix\.ps1$'"))

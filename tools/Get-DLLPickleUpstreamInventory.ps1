@@ -65,6 +65,8 @@ param(
     [Parameter()]
     [switch]$Force,
 
+    [switch]$Collection,
+
     [Parameter()]
     [ValidateNotNullOrEmpty()]
     [string]$PowerShellExecutable = [Environment]::ProcessPath,
@@ -286,6 +288,10 @@ if (-not $SkipDownload.IsPresent) {
     }
 }
 
+if ($Collection) {
+    . "$PSScriptRoot/DLLPickle.Collection.ps1"
+    $null = Get-DLLPickleLiveInput $ModuleCachePath
+}
 $ModuleResults = foreach ($PolicyModule in $PolicyModules) {
     $Name = [string]$PolicyModule.name
     $Repository = if ($PolicyModule.repository) { [string]$PolicyModule.repository } else { 'PSGallery' }
@@ -330,6 +336,7 @@ $ModuleResults = foreach ($PolicyModule in $PolicyModules) {
             TargetFramework         = [string]$RuntimeProfile.targetFramework
             Strict                  = $true
         }
+        if ($Collection) { $SnapshotParameters.Collection = $true }
         if (-not [string]::IsNullOrWhiteSpace([string]$PolicyModule.deterministicProbeCommand)) {
             $ProbeCommandParameters = @{
                 Command = [string]$PolicyModule.deterministicProbeCommand
